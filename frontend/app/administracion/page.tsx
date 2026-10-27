@@ -95,6 +95,7 @@ const ROLES: Record<string, string> = {
   director: "Dirección de servicio",
   coordinator: "Coordinación del plan",
   manager: "Responsable de servicio",
+  scheduler: "Responsable de atención y agenda",
   contributor: "Colaborador",
   compliance: "Validador de cumplimiento o jurídico",
   clinical: "Validador clínico",

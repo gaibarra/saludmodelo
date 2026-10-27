@@ -31,11 +31,11 @@ export default async function ServicePage({
           <h2>Solicitudes en este portal</h2>
           {process.env.NEXT_PUBLIC_DEMO_MODE === "1" && <p className="portal-alert">El portal está en demostración y todavía no recibe solicitudes reales. Para atención actual, utiliza los contactos institucionales publicados.</p>}
           <ol>
-            <li>Crea una cuenta de paciente o ingresa con la tuya.</li>
+            <li>Crea una cuenta de usuario de servicios o ingresa con la tuya.</li>
             <li>Indica la sede y, si lo deseas, un día de preferencia.</li>
             <li>
-              Consulta el estado en “Mi cuenta”. El servicio confirmará el
-              horario si hay disponibilidad.
+              Consulta la propuesta en “Mi cuenta”. La cita se confirma cuando
+              aceptas fecha, hora y sede desde tu cuenta o por teléfono.
             </li>
           </ol>
           <Link

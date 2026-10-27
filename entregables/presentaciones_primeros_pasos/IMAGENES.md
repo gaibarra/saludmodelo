@@ -1,0 +1,16 @@
+# Ilustraciones de las presentaciones
+
+Generadas con la herramienta integrada image_gen; escenas conceptuales, no personas ni instalaciones reales. Los archivos se conservan en `imagenes/` y están incorporados a los PowerPoint.
+
+## salud.png
+
+Use case: illustration-story. Asset type: editorial illustration for a university School of Health presentation in Mexico. Create a sophisticated warm hand-painted digital editorial illustration, landscape 3:2, featuring three adult university health staff and students collaboratively looking at a tablet at a bright welcoming clinic reception. One physiotherapy practitioner in teal scrubs, one nutrition professional with white coat and one student with a notebook; ethnically diverse Mexican adults, natural friendly expressions. Background with simple plant, subtle physiotherapy consultation room elements, sunlight, graceful organic shapes. Palette deep navy, turquoise, mint, warm cream, small coral accents. Rich subtle paper grain, confident elegant shapes, professional magazine illustration, not childish, not photorealistic. Composition people grouped centrally with generous margins, full scene fits safely inside frame. No text, no letters, no logos, no charts, no watermark. This is a conceptual fictional scene, not a depiction of actual university people or premises.
+
+## odontologia.png
+
+Use case: illustration-story. Asset type: professional university School of Dentistry presentation, landscape 3:2 editorial illustration. A welcoming contemporary dental teaching clinic, one adult dentist in teal scrubs and an adult student in a white coat standing beside a modern empty dental chair, discussing a tablet, a third adult receptionist at a small desk in the background. Friendly natural Mexican adults of varied appearance. Sophisticated hand-painted digital editorial artwork with subtle paper grain and elegant organic shapes, professional magazine art, not childish or cartoon emoji. Sunlit cream architecture, turquoise dental chair, deep navy clothes and shadows, mint plants, very small coral accents. Balanced central composition, generous margins, all people and chair fit within frame. No procedures, no patient examination, no text, no letters, no logo, no watermark. Conceptual fictional environment, not the real university or real people.
+
+## equipo.png
+
+Use case: illustration-story. Asset type: landscape 3:2 editorial artwork for a university presentation explaining easy first steps in a staff application. Two friendly adult Mexican university colleagues at a welcoming reception desk looking together at a laptop, one seated woman in teal shirt and one standing man in cream shirt holding a simple blank clipboard, a large wall calendar with abstract colored squares but absolutely no letters or numbers, plant, cup, soft sunny window. Sophisticated hand-painted digital editorial illustration with fine paper texture, warm cream background, deep navy, turquoise, muted mint, restrained terracotta coral. Elegant magazine art, natural proportions, trustworthy and relaxed mood, uncluttered, subjects safely inside composition. No text, no watermark, no logos, no fake software screenshots. This is a fictional conceptual scene.
+

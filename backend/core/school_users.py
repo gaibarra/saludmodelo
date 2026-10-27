@@ -12,6 +12,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema
 from drf_spectacular.types import OpenApiTypes
+from .school_account_profile import ProfileInput, apply_profile, KINDS
 from .academic import AcademicView, data
 from .admin_serializers import StrictSerializer
 from .school_views import manageable
@@ -46,17 +47,19 @@ def can_edit_name(user, school, actor):
 
 
 def revision(user):
-    fields=[user.pk,user.username,user.first_name,user.last_name,user.email,user.is_active,user.password]
+    fields=[user.pk,user.username,user.first_name,user.last_name,user.email,user.is_active,user.password, list(SchoolMember.objects.filter(user=user).order_by("school_id").values_list("school_id","account_type","mobile")),list(AcademicStudent.objects.filter(user=user).values_list("id","school_id","enrollment","program"))]
     return salted_hmac('school-account-revision',json.dumps(fields),algorithm='sha256').hexdigest()
 
 
 def item(user,school,actor):
     reason=restriction(user,school,actor)
+    member=SchoolMember.objects.get(user=user,school=school)
+    student=AcademicStudent.objects.filter(user=user,school=school).first()
     return {'id':user.pk,'username':user.username,'first_name':user.first_name,'last_name':user.last_name,
-            'email':user.email,'is_active':user.is_active,'version':revision(user),
+            'account_type':member.account_type,'mobile':member.mobile,'enrollment':student.enrollment if student else '', 'program':student.program if student else '', 'has_student':bool(student),'email':user.email,'is_active':user.is_active,'version':revision(user),
             'can_manage':not reason,'can_edit_name':can_edit_name(user,school,actor),'restriction':reason}
 
-class AccountEdit(StrictSerializer):
+class AccountEdit(StrictSerializer,ProfileInput):
     version=serializers.CharField(max_length=64)
     username=serializers.RegexField(r'^[a-zA-Z0-9_.@+-]+$',max_length=150)
     first_name=serializers.CharField(max_length=150)
@@ -77,6 +80,9 @@ class SchoolAccounts(AcademicView):
         if len(query)>150:raise ValidationError('La búsqueda admite hasta 150 caracteres.')
         state=request.query_params.get('state','all')
         if state not in ('all','active','inactive'):raise ValidationError('Estado inválido.')
+        kind=request.query_params.get('account_type','all')
+        if kind not in ('all',*KINDS):raise ValidationError('Tipo inválido.')
+        if kind!='all':qs=qs.filter(schoolmember__school=school,schoolmember__account_type=kind)
         if state!='all':qs=qs.filter(is_active=state=='active')
         if query:qs=qs.annotate(full_name=Concat('last_name',Value(' '),'first_name'), legacy_full_name=Concat('first_name',Value(' '),'last_name')).filter(Q(username__icontains=query)|Q(full_name__icontains=query)|Q(legacy_full_name__icontains=query)|Q(email__icontains=query))
         return self.page(request,qs.order_by('last_name','first_name','id'),lambda u:item(u,school,request.user))
@@ -107,11 +113,18 @@ class SchoolAccountDetail(AcademicView):
         v=data(AccountEdit,request);school,target,error=self.target(request,pk,user,v)
         if error is not None:return error
         if get_user_model().objects.exclude(pk=target.pk).filter(username__iexact=v['username']).exists():raise ValidationError('Usuario no disponible.')
-        for field in ('username','first_name','last_name','email'):setattr(target,field,v[field])
+        before=item(target,school,request.user)
+        member=SchoolMember.objects.select_for_update().get(user=target,school=school)
         try:
-            with transaction.atomic():target.save(update_fields=['username','first_name','last_name','email'])
-        except IntegrityError:raise ValidationError('Usuario no disponible.')
-        record(request.user,school.institution_id,'school.user.updated',target.pk,v['rationale'])
+            with transaction.atomic():
+                student=apply_profile(target,member,v)
+                for field in ('username','first_name','last_name'):setattr(target,field,v[field])
+                target.save(update_fields=['username','first_name','last_name'])
+        except IntegrityError:raise ValidationError('Usuario o matrícula no disponible.')
+        after=item(target,school,request.user)
+        keys=('account_type','email','mobile','enrollment','program','username','first_name','last_name')
+        record(request.user,school.institution_id,'school.user.updated',target.pk,json.dumps({'reason':v['rationale'],'before':{k:before[k] for k in keys},'after':{k:after[k] for k in keys}},ensure_ascii=False))
+        if student:record(request.user,school.institution_id,'academic.student.created',student.pk,'Registro académico desde edición de cuenta')
         return Response(item(target,school,request.user))
 
     @extend_schema(request=AccountState,responses=OpenApiTypes.OBJECT)

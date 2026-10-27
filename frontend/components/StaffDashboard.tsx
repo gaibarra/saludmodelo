@@ -44,7 +44,7 @@ export default function StaffDashboard({ username }: { username: string }) {
       </nav>
       <div className="home-sidebar-bottom"><span className="home-eyebrow">GESTIÓN DEL SERVICIO</span>
         <Link href="/personal/plan">Plan y cuestionarios</Link>
-        <Link href="/solicitudes-servicio">Solicitudes de pacientes</Link>
+        <Link href="/solicitudes-servicio">Atención y agenda</Link>
         <Link href="/capacidad">Capacidad y ausencias</Link>
         <Link href="/decisiones">Decisiones</Link>
         <Link href="/seguridad">Seguridad de la cuenta</Link>

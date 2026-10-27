@@ -109,6 +109,10 @@ class AssignmentView(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         # Serialize appointments for this service to avoid duplicate concurrent grants.
         service = Service.objects.select_for_update().get(pk=service.pk)
         require_manage(request.user,service)
+        if data['role']=='scheduler':
+            if not service.school_id:raise ValidationError('Agenda requiere una escuela responsable.')
+            if not data['substitutes'] and RoleAssignment.objects.filter(service=service,role='scheduler',substitutes__isnull=True,revoked_at__isnull=True,starts__lte=data['ends'],ends__gte=data['starts']).exists():
+                raise ValidationError('Ya existe un titular de agenda en ese periodo; registre una suplencia.')
         user = get_object_or_404(get_user_model(), pk=data['user'], is_active=True, institutionmember__institution_id=service.site.campus.institution_id)
         if service.school_id and not SchoolMember.objects.filter(school_id=service.school_id,user=user).exists():raise ValidationError('La cuenta debe pertenecer a la escuela del servicio.')
         if user.pk == request.user.pk: raise ValidationError('No puede asignarse permisos a sí mismo.')

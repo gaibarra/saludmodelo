@@ -1,3 +1,4 @@
+import json
 from .person_names import person_name
 """Academic participation records; no clinical chart or automatic accreditation."""
 from django.contrib.auth import get_user_model
@@ -91,7 +92,13 @@ class CycleInput(StrictSerializer):
         if v['starts']>v['ends']:raise ValidationError('El inicio debe ser anterior o igual al cierre del ciclo.')
         return v
 
+from .school_account_profile import mobile, apply_profile
+
 class StudentInput(StrictSerializer):
+    account_version=serializers.CharField(required=False,max_length=64,allow_blank=True)
+    email=serializers.EmailField(required=False,allow_blank=True)
+    mobile=serializers.CharField(required=False,allow_blank=True,max_length=40)
+    def validate_mobile(self,value):return mobile(value)
     school=serializers.IntegerField(min_value=1,required=False,allow_null=True,default=None)
     institution=serializers.IntegerField(min_value=1)
     user=serializers.IntegerField(min_value=1)
@@ -204,7 +211,24 @@ class AcademicStudents(AcademicView):
         user=get_object_or_404(get_user_model().objects.select_for_update(of=('self',)),pk=v['user'],is_active=True,institutionmember__institution_id=v['institution'],patient_profile__isnull=True)
         v['enrollment']=v['enrollment'].strip().upper()
         try:
-            with transaction.atomic():s=AcademicStudent.objects.create(institution_id=v['institution'],school_id=v['school'],user=user,enrollment=v['enrollment'],program=v['program'])
+            with transaction.atomic():
+                if v['school']:
+                    from .school_users import restriction, revision
+                    school=School.objects.get(pk=v['school'])
+                    if "account_version" in v and v["account_version"]!=revision(user):return Response({"detail":"La cuenta cambió. Vuelve a seleccionarla."},status=409)
+                    reason=restriction(user,school,request.user)
+                    if reason:raise PermissionDenied(reason)
+                    if ('email' in v or 'mobile' in v) and not v.get('account_version'):raise ValidationError('Vuelve a seleccionar la cuenta para cargar su versión vigente.')
+                    member=SchoolMember.objects.select_for_update().get(user=user,school=school)
+                    before_contact={'email':user.email,'mobile':member.mobile,'account_type':member.account_type}
+                    if AcademicStudent.objects.filter(user=user).exists():raise ValidationError('La cuenta ya está registrada como alumno.')
+                    values={k:v[k] for k in ('enrollment','program','email','mobile') if k in v}
+                    values['account_type']='both' if member.account_type in ('collaborator','both') else 'student'
+                    s=apply_profile(user,member,values)
+                    record(request.user,school.institution_id,'school.user.updated',user.pk,json.dumps({'reason':'Registro académico autorizado','before':before_contact,'after':{'email':user.email,'mobile':member.mobile,'account_type':member.account_type}},ensure_ascii=False))
+                else:
+                    if 'email' in v or 'mobile' in v:raise ValidationError('Selecciona una escuela para registrar datos de contacto.')
+                    s=AcademicStudent.objects.create(institution_id=v['institution'],school=None,user=user,enrollment=v['enrollment'],program=v['program'])
         except IntegrityError:raise ValidationError('La cuenta o matrícula ya está registrada como alumno.')
         record(request.user,s.institution_id,'academic.student.created',s.pk,'Alta de alumno')
         return Response({'id':s.pk},status=201)

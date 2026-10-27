@@ -5,7 +5,7 @@ from django.test import TestCase,override_settings
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
-from .models import Institution,Campus,Site,Service,RoleAssignment,PatientProfile,AppointmentRequest
+from .models import Institution,Campus,Site,Service,RoleAssignment,PatientProfile,AppointmentRequest,School,SchoolMember,AgendaResource
 
 @override_settings(PATIENT_PORTAL_ENABLED=True)
 class PatientPortalTests(TestCase):
@@ -19,7 +19,11 @@ class PatientPortalTests(TestCase):
         self.staff=User.objects.create_user('staff-dental',password='TestPassword123!')
         self.other_staff=User.objects.create_user('staff-psych',password='TestPassword123!')
         for user,service in [(self.staff,self.dental),(self.other_staff,self.psych)]:
-            RoleAssignment.objects.create(user=user,service=service,role='manager',starts=timezone.localdate()-timedelta(days=1),ends=timezone.localdate()+timedelta(days=30),approved_by=self.staff if user==self.other_staff else self.other_staff)
+            school=School.objects.create(institution=self.institution,code=service.public_slug,name=service.public_slug)
+            service.school=school;service.save()
+            SchoolMember.objects.create(user=user,school=school)
+            resource=AgendaResource.objects.create(school=school,site=site,name='Recurso aislado',kind='room');resource.services.add(service)
+            RoleAssignment.objects.create(user=user,service=service,role='scheduler',starts=timezone.localdate()-timedelta(days=1),ends=timezone.localdate()+timedelta(days=30),approved_by=self.staff if user==self.other_staff else self.other_staff)
         self.client=APIClient(enforce_csrf_checks=True)
 
     def register(self,client,email):
@@ -61,13 +65,15 @@ class PatientPortalTests(TestCase):
         self.assertEqual(len(staff.get('/api/v1/staff/appointments/').data['results']),1)
         self.assertEqual(other.get('/api/v1/staff/appointments/').data['results'],[])
         url=f"/api/v1/staff/appointments/{created.data['id']}/decision/"
-        decision={'version':1,'action':'confirm','confirmed_start':(timezone.now()+timedelta(days=4)).isoformat(),'confirmed_site':'cholul'}
-        self.assertEqual(other.post(url,decision,format='json').status_code,403)
-        self.assertEqual(staff.post(url,{**decision,'confirmed_start':None},format='json').status_code,400)
-        approved=staff.post(url,decision,format='json')
-        self.assertEqual(approved.status_code,200,approved.data)
-        self.assertEqual(approved.data['status'],'confirmed')
-        self.assertEqual(staff.post(url,decision,format='json').status_code,409)
+        resource=self.dental.agenda_resources.get()
+        decision={'version':1,'action':'propose','client_key':str(uuid.uuid4()),'starts':(timezone.now()+timedelta(days=4)).isoformat(),'ends':(timezone.now()+timedelta(days=4,hours=1)).isoformat(),'site':self.dental.site_id,'resources':[resource.pk]}
+        self.assertEqual(other.post(url,decision,format='json').status_code,404)
+        self.assertEqual(staff.post(url,{**decision,'starts':None},format='json').status_code,400)
+        proposed=staff.post(url,decision,format='json')
+        self.assertEqual(proposed.status_code,200,proposed.data)
+        self.assertEqual(proposed.data['status'],'proposed')
+        accepted=self.client.post(f"/api/v1/public/appointments/{created.data['id']}/actions/",{'action':'accept','version':proposed.data['etag'],'proposal':proposed.data['proposals'][-1]['id'],'client_key':str(uuid.uuid4())},format='json',HTTP_X_CSRFTOKEN=self.client.get('/api/v1/public/session/').data['csrf'])
+        self.assertEqual(accepted.status_code,200,accepted.data)
         self.assertEqual(self.client.get('/api/v1/public/appointments/').data['results'][0]['status'],'confirmed')
         self.assertEqual(AppointmentRequest.objects.count(),1)
 
@@ -108,8 +114,7 @@ class PatientPortalTests(TestCase):
     def test_shared_identity_school_separation_decline_and_withdraw(self):
         from .models import School,SchoolMandate
         for code,service,user,approver in [('salud',self.psych,self.other_staff,self.staff),('odontologia',self.dental,self.staff,self.other_staff)]:
-            school=School.objects.create(institution=self.institution,code=code,name=code)
-            service.school=school;service.save()
+            school=service.school
             SchoolMandate.objects.create(school=school,user=user,approved_by=approver,starts=timezone.localdate()-timedelta(days=1),ends=timezone.localdate()+timedelta(days=30),rationale='Ensayo privado')
         self.register(self.client,'both@example.org')
         dental=self.request(self.client,'odontologia').data
@@ -121,9 +126,9 @@ class PatientPortalTests(TestCase):
             rows=c.get('/api/v1/staff/appointments/').data['results']
             self.assertEqual([row['id'] for row in rows],[own['id']])
             self.assertEqual(c.get('/api/v1/staff/appointments/?service='+foreign['service']).status_code,403)
-            self.assertEqual(c.post(f"/api/v1/staff/appointments/{foreign['id']}/decision/",{'version':1,'action':'decline'},format='json').status_code,403)
+            self.assertEqual(c.post(f"/api/v1/staff/appointments/{foreign['id']}/decision/",{'version':1,'action':'decline'},format='json').status_code,404)
         c=APIClient();c.force_authenticate(self.staff)
-        self.assertEqual(c.post(f"/api/v1/staff/appointments/{dental['id']}/decision/",{'version':1,'action':'decline'},format='json').status_code,200)
+        self.assertEqual(c.post(f"/api/v1/staff/appointments/{dental['id']}/decision/",{'version':1,'action':'decline','message':'No hay disponibilidad','client_key':str(uuid.uuid4())},format='json').status_code,200)
         token=self.client.get('/api/v1/public/session/').data['csrf']
         self.assertEqual(self.client.post(f"/api/v1/public/appointments/{psych['id']}/withdraw/",{'version':1},format='json',HTTP_X_CSRFTOKEN=token).status_code,200)
         self.assertEqual(set(AppointmentRequest.objects.values_list('status',flat=True)),{'declined','withdrawn'})

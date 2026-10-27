@@ -1,9 +1,118 @@
 "use client";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { api, setCsrf } from "../../lib/api";
-import { serviceName, siteName, statusName } from "../portal/data";
+import {
+  AppointmentCard,
+  Appointment,
+  Resource,
+} from "../../components/AppointmentCards";
 import "../portal/portal.css";
-type Session={authenticated:boolean;csrf:string};
-type Request={id:string;service:string;patient_name:string;patient_email:string;patient_phone:string;site_preference:string;preferred_day:string|null;status:string;etag:number};
-export default function StaffRequests(){const [rows,setRows]=useState<Request[]>([]);const [nextBefore,setNextBefore]=useState<number|null>(null);const [assigned,setAssigned]=useState<string[]>([]);const [ready,setReady]=useState(false);const [error,setError]=useState("");const [message,setMessage]=useState("");const [busy,setBusy]=useState("");const refresh=useCallback(async()=>{const s=await api<Session>("session/");setCsrf(s.csrf);if(!s.authenticated){setError("Ingresa con una cuenta del personal y completa el segundo factor.");setReady(true);return}const page=await api<{results:Request[];services:string[];next_before:number|null}>("staff/appointments/");setRows(page.results);setAssigned(page.services);setNextBefore(page.next_before);setReady(true)},[]);useEffect(()=>{refresh().catch(e=>{setError((e as Error).message);setReady(true)})},[refresh]);async function decide(e:FormEvent<HTMLFormElement>|null,row:Request,action:"confirm"|"decline"){e?.preventDefault();setBusy(row.id);setError("");setMessage("");const f=e?new FormData(e.currentTarget):new FormData();try{await api(`staff/appointments/${row.id}/decision/`,"POST",{version:row.etag,action,...(action==="confirm"?{confirmed_start:new Date(String(f.get("when"))).toISOString(),confirmed_site:f.get("site")}:{})});await refresh();setMessage(`Solicitud ${action==="confirm"?"confirmada":"marcada sin disponibilidad"}. La persona verá el estado en su cuenta.`)}catch(err){setError((err as Error).message)}finally{setBusy("")}}return <main className="salud-portal portal-staff"><Link href="/personal">← Gestión del personal</Link><h1>Solicitudes de servicios</h1><p>Revisa las solicitudes de los servicios que tienes asignados. Una cita sólo queda confirmada cuando indicas fecha, hora y sede.</p>{error&&<p role="alert" className="portal-alert error">{error}</p>}{message&&<p role="status" className="portal-alert success">{message}</p>}{!ready?<p>Cargando…</p>:<><p>Servicios asignados: {assigned.length?assigned.map(serviceName).join(", "):"ninguno"}</p><div className="portal-request-list">{rows.map(row=><article className="portal-request" key={row.id}><h2>{serviceName(row.service)}</h2><span className="portal-state">{statusName[row.status]||row.status}</span><p><strong>{row.patient_name}</strong><br/>{row.patient_email}<br/>{row.patient_phone}</p><p>Preferencia: {siteName[row.site_preference]||row.site_preference}{row.preferred_day?` · ${row.preferred_day}`:""}</p>{row.status==="pending"&&<form onSubmit={e=>decide(e,row,"confirm")}><label htmlFor={`when-${row.id}`}>Fecha y hora a confirmar</label><input id={`when-${row.id}`} name="when" type="datetime-local" required/><label htmlFor={`site-${row.id}`}>Sede confirmada</label><select id={`site-${row.id}`} name="site" required><option value="cholul">Cholul</option><option value="casita">Casita</option></select><button className="portal-button" disabled={!!busy}>Confirmar cita</button><button type="button" disabled={!!busy} onClick={async()=>{if(!window.confirm("¿Marcar esta solicitud sin disponibilidad?"))return;await decide(null,row,"decline")}}>Sin disponibilidad</button></form>}</article>)}</div>{nextBefore&&<button className="portal-button" onClick={async()=>{try{const page=await api<{results:Request[];next_before:number|null}>(`staff/appointments/?before=${nextBefore}`);setRows(old=>[...old,...page.results]);setNextBefore(page.next_before)}catch(e){setError((e as Error).message)}}}>Ver más solicitudes</button>}{rows.length===0&&<p>No hay solicitudes visibles para tus servicios.</p>}</>}</main>}
+type Board = {
+  results: Appointment[];
+  services: {
+    id: number;
+    name: string;
+    school: number;
+    coverage_issue: string;
+    can_operate: boolean;
+  }[];
+  resources: Resource[];
+};
+export default function StaffRequests() {
+  const [board, setBoard] = useState<Board>();
+  const [error, setError] = useState("");
+  const [filter, setFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const refresh = useCallback(async () => {
+    const s = await api<{ authenticated: boolean; csrf: string }>("session/");
+    setCsrf(s.csrf);
+    if (!s.authenticated) throw Error("Ingresa con tu cuenta del personal.");
+    setBoard(await api<Board>("staff/appointments/"));
+  }, []);
+  useEffect(() => {
+    refresh().catch((e) => setError((e as Error).message));
+  }, [refresh]);
+  return (
+    <main className="salud-portal portal-staff">
+      <Link href="/personal">← Personal</Link>
+      <h1>Atención y agenda</h1>
+      <p>
+        La Dirección consulta la operación. Sólo el responsable de atención y
+        agenda o su suplente vigente puede gestionar citas. Una cuenta creada no
+        equivale a una cita.
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {board && (
+        <>
+          <section>
+            <h2>Cobertura de servicios</h2>
+            {board.services.map((s) => (
+              <p key={s.id}>
+                {s.name}: {s.coverage_issue || "Recibe solicitudes"} ·{" "}
+                {s.can_operate ? "Puedes gestionar" : "Sólo consulta"}
+              </p>
+            ))}
+          </section>
+          <label>
+            Servicio
+            <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="">Todos los autorizados</option>
+              {board.services.map((s) => (
+                <option value={s.id} key={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Buscar persona
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <p>
+            {
+              board.results.filter((r) =>
+                ["pending", "information", "proposed"].includes(r.status),
+              ).length
+            }{" "}
+            solicitudes pendientes de resolución.
+          </p>
+          <div className="portal-request-list">
+            {board.results
+              .filter(
+                (r) =>
+                  (!filter || r.service_id === Number(filter)) &&
+                  (!search ||
+                    (r.patient_name || "")
+                      .normalize("NFD")
+                      .replace(/[\u0300-\u036f]/g, "")
+                      .toLowerCase()
+                      .includes(
+                        search
+                          .normalize("NFD")
+                          .replace(/[\u0300-\u036f]/g, "")
+                          .toLowerCase(),
+                      )),
+              )
+              .map((row) => (
+                <AppointmentCard
+                  key={row.id + ":" + row.etag}
+                  row={row}
+                  staff
+                  resources={board.resources}
+                  refresh={refresh}
+                />
+              ))}
+          </div>
+          {board.results.length === 0 && (
+            <p>No hay solicitudes para tus servicios.</p>
+          )}
+        </>
+      )}
+    </main>
+  );
+}

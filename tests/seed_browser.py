@@ -291,10 +291,25 @@ if os.environ.get('E2E_INSTITUTIONAL_CATALOG')=='1':
 
 # Only the guarded disposable cluster receives portal acceptance fixtures.
 if os.environ.get('E2E_PORTAL_PILOT')=='1':
-    from core.models import School,Campus,Site,Service,RoleAssignment
+    from core.models import School,Campus,Site,Service,RoleAssignment,AgendaResource
     campus=Campus.objects.create(institution=institution,name='Campus del ensayo de portal')
     site=Site.objects.create(campus=campus,name='Sede del ensayo de portal')
     for code,slug in [('salud','psicologia'),('odontologia','odontologia')]:
         school=School.objects.get_or_create(institution=institution,code=code,defaults={'name':code})[0]
         service=Service.objects.create(site=site,school=school,name='Servicio de ensayo '+slug,public_slug=slug,confirmed=True)
-        RoleAssignment.objects.create(service=service,user=director,role='manager',starts=timezone.localdate()-timedelta(days=1),ends=timezone.localdate()+timedelta(days=30),approved_by=operator)
+        agenda_user=User.objects.create_user('e2e_agenda_'+code,password=os.environ['E2E_PASSWORD'])
+        SchoolMember.objects.create(school=school,user=agenda_user)
+        resource=AgendaResource.objects.create(school=school,site=site,name='Recurso '+slug,kind='room');resource.services.add(service)
+        RoleAssignment.objects.create(service=service,user=agenda_user,role='scheduler',starts=timezone.localdate()-timedelta(days=1),ends=timezone.localdate()+timedelta(days=30),approved_by=operator)
+
+    agenda_direction=User.objects.create_user('e2e_agenda_direction',password=os.environ['E2E_PASSWORD'])
+    SchoolMember.objects.create(school=school,user=agenda_direction)
+    InstitutionMember.objects.create(institution=institution,user=agenda_direction)
+    SchoolMandate.objects.create(school=school,user=agenda_direction,approved_by=operator,starts=timezone.localdate()-timedelta(days=1),ends=timezone.localdate()+timedelta(days=30),rationale='Dirección para agenda aislada')
+
+# Searchable student-account acceptance data exists only in the guarded temporary DB.
+if os.environ.get('E2E_ACCOUNT_PICKER')=='1':
+    for username,first,last,school in [('picker_z','Zoé','Zapata Pérez',dental_school),('picker_a','Ána María','Álvarez López',dental_school),('picker_health','Beatriz','Barrera Salud',health_school)]:
+        person=User.objects.create_user(username,first_name=first,last_name=last)
+        InstitutionMember.objects.create(institution=si,user=person)
+        SchoolMember.objects.create(school=school,user=person)

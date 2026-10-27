@@ -16,7 +16,7 @@ class Command(BaseCommand):
                 state={'state':'running','updated_at':timezone.now().isoformat(),'last_success':last}
                 write_json(directory/'worker.json',state)
                 try:
-                    for name in ['tracking_reminders','worker','extract_evidence','process_ai','scheduled_reports']:
+                    for name in ['expire_appointments','tracking_reminders','worker','extract_evidence','process_ai','scheduled_reports']:
                         call_command(name,stdout=io.StringIO(),stderr=io.StringIO())
                 except Exception:
                     write_json(directory/'worker.json',{**state,'state':'failed','updated_at':timezone.now().isoformat()})

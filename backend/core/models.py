@@ -14,6 +14,8 @@ class School(models.Model):
         constraints=[models.UniqueConstraint(fields=['institution','code'],name='school_code')]
 
 class SchoolMember(models.Model):
+    account_type=models.CharField(max_length=16,choices=[("unclassified","Por clasificar"),("student","Alumno"),("collaborator","Colaborador"),("both","Alumno y colaborador")],default="unclassified",db_default="unclassified")
+    mobile=models.CharField(max_length=16,blank=True,default="",db_default="")
     school=models.ForeignKey(School,on_delete=models.PROTECT)
     user=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT)
     class Meta:
@@ -49,6 +51,7 @@ class Site(models.Model):
     name=models.CharField(max_length=120)
     timezone=models.CharField(max_length=60,default='America/Merida')
 class Service(models.Model):
+    agenda_hold_hours=models.PositiveSmallIntegerField(default=24)
     archived_at=models.DateTimeField(null=True,blank=True)
     school=models.ForeignKey(School,null=True,blank=True,on_delete=models.PROTECT)
     public_slug=models.CharField(max_length=40,unique=True,null=True,blank=True)
@@ -84,7 +87,7 @@ class RoleAssignment(models.Model):
     revocation_reason=models.TextField(default='')
     user=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT)
     service=models.ForeignKey(Service,on_delete=models.PROTECT)
-    role=models.CharField(max_length=30,choices=[(r,r) for r in ['director','coordinator','manager','contributor','compliance','clinical','developer','technical','auditor']])
+    role=models.CharField(max_length=30,choices=[(r,r) for r in ['director','coordinator','manager','contributor','compliance','clinical','developer','technical','auditor','scheduler']])
     starts=models.DateField()
     ends=models.DateField()
     approved_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name='+')
@@ -785,12 +788,17 @@ class PatientProfile(models.Model):
     created_at=models.DateTimeField(auto_now_add=True)
 
 class AppointmentRequest(models.Model):
+    service=models.ForeignKey(Service,null=True,on_delete=models.PROTECT)
+    reason=models.CharField(max_length=500,blank=True)
+    availability=models.CharField(max_length=500,blank=True)
+    preferred_site=models.ForeignKey(Site,null=True,on_delete=models.PROTECT)
+    first_response_at=models.DateTimeField(null=True)
     public_id=models.UUIDField(default=uuid.uuid4,unique=True,editable=False)
     patient=models.ForeignKey(PatientProfile,on_delete=models.PROTECT,related_name='appointment_requests')
     service_slug=models.CharField(max_length=40)
     site_preference=models.CharField(max_length=20)
     preferred_day=models.DateField(null=True)
-    status=models.CharField(max_length=15,default='pending',choices=[('pending','Pendiente'),('confirmed','Confirmada'),('declined','No disponible'),('withdrawn','Retirada')])
+    status=models.CharField(max_length=15,default='pending',choices=[('pending','Pendiente'),('confirmed','Confirmada'),('declined','No disponible'),('withdrawn','Retirada'),('information','Información pendiente'),('proposed','Propuesta pendiente'),('cancelled','Cancelada'),('attended','Asistió'),('absent','No asistió')])
     confirmed_start=models.DateTimeField(null=True)
     confirmed_site=models.CharField(max_length=20,blank=True)
     reviewed_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,on_delete=models.PROTECT,related_name='+')
@@ -799,7 +807,7 @@ class AppointmentRequest(models.Model):
     etag=models.PositiveIntegerField(default=1)
     created_at=models.DateTimeField(auto_now_add=True)
     class Meta:
-        constraints=[models.UniqueConstraint(fields=['patient','client_key'],name='patient_appointment_retry_key'),models.UniqueConstraint(fields=['patient','service_slug'],condition=Q(status='pending'),name='one_pending_appointment_per_service')]
+        constraints=[models.UniqueConstraint(fields=['patient','client_key'],name='patient_appointment_retry_key'),models.UniqueConstraint(fields=['patient','service'],condition=Q(status__in=['pending','information','proposed','confirmed']),name='one_open_appointment_per_service')]
 
 
 class AcademicCycle(models.Model):
@@ -959,3 +967,51 @@ class CashMovement(models.Model):
     client_key=models.UUIDField(unique=True)
     class Meta:
         constraints=[models.CheckConstraint(condition=Q(amount__gt=0),name='cash_amount_positive'),models.CheckConstraint(condition=Q(method='cash'),name='cash_only_method')]
+
+
+class AgendaResource(models.Model):
+    school=models.ForeignKey(School,on_delete=models.PROTECT)
+    site=models.ForeignKey(Site,on_delete=models.PROTECT)
+    name=models.CharField(max_length=160)
+    kind=models.CharField(max_length=20,choices=[('room','Consultorio'),('chair','Sillón'),('professional','Profesional')])
+    professional=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,blank=True,on_delete=models.PROTECT)
+    services=models.ManyToManyField(Service,related_name='agenda_resources')
+    active=models.BooleanField(default=True)
+    etag=models.PositiveIntegerField(default=1)
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=['school','site','name'],name='agenda_resource_name'),models.UniqueConstraint(fields=['school','professional'],condition=Q(professional__isnull=False),name='agenda_professional_identity')]
+
+class AppointmentProposal(models.Model):
+    request=models.ForeignKey(AppointmentRequest,on_delete=models.PROTECT,related_name='proposals')
+    previous=models.ForeignKey('self',null=True,on_delete=models.PROTECT)
+    site=models.ForeignKey(Site,on_delete=models.PROTECT)
+    resources=models.ManyToManyField(AgendaResource)
+    starts=models.DateTimeField()
+    ends=models.DateTimeField()
+    expires_at=models.DateTimeField()
+    instructions=models.CharField(max_length=2000,blank=True)
+    status=models.CharField(max_length=20,default='held',choices=[('held','Reservada'),('accepted','Aceptada'),('expired','Vencida'),('released','Liberada'),('cancelled','Cancelada'),('completed','Finalizada')])
+    created_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name='+')
+    created_at=models.DateTimeField(auto_now_add=True)
+    accepted_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,on_delete=models.PROTECT,related_name='+')
+    accepted_at=models.DateTimeField(null=True)
+    acceptance_channel=models.CharField(max_length=15,blank=True)
+    contact_at=models.DateTimeField(null=True)
+    contact_person=models.CharField(max_length=150,blank=True)
+    acceptance_note=models.CharField(max_length=500,blank=True)
+    class Meta:
+        constraints=[models.CheckConstraint(condition=Q(starts__lt=F('ends')),name='agenda_proposal_interval'),models.UniqueConstraint(fields=['request'],condition=Q(status__in=['held','accepted']),name='agenda_one_live_proposal')]
+
+class AppointmentEvent(models.Model):
+    request=models.ForeignKey(AppointmentRequest,on_delete=models.PROTECT,related_name='events')
+    actor=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,on_delete=models.PROTECT)
+    action=models.CharField(max_length=40)
+    channel=models.CharField(max_length=15,default='account')
+    message=models.CharField(max_length=2000,blank=True)
+    internal_note=models.CharField(max_length=2000,blank=True)
+    details=models.JSONField(default=dict)
+    client_key=models.UUIDField(null=True)
+    payload_hash=models.CharField(max_length=64,blank=True)
+    created_at=models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=['request','actor','client_key'],name='agenda_event_retry')]

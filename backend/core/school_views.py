@@ -48,19 +48,29 @@ class SchoolManagement(AcademicView):
             'services':list(Service.objects.filter(school=school,archived_at__isnull=True).values('id','name','site_id','confirmed','etag')),
             'sites':list(Site.objects.filter(campus__institution_id=school.institution_id).values('id','name'))})
 
+from .school_account_profile import ProfileInput, apply_profile
+
+class SchoolUserInput(UserInput, ProfileInput):
+    pass
+
 class SchoolUserCreate(AcademicView):
-    @extend_schema(request=UserInput,responses=OpenApiTypes.OBJECT)
+    @extend_schema(request=SchoolUserInput,responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self,request,pk):
         school=get_object_or_404(manageable(request.user),pk=pk)
-        v=data(UserInput,request)
+        v=data(SchoolUserInput,request)
         if v.pop('institution')!=school.institution_id:raise ValidationError('Institución incompatible.')
+        profile={key:v.pop(key) for key in ProfileInput().fields if key in v}
+        if get_user_model().objects.filter(username__iexact=v['username']).exists():raise ValidationError('Nombre de cuenta no disponible.')
         try:
-            with transaction.atomic():user=get_user_model().objects.create_user(**v)
-        except IntegrityError:raise ValidationError('Nombre de cuenta no disponible. No se vinculan cuentas ajenas automáticamente.')
-        InstitutionMember.objects.create(user=user,institution=school.institution)
-        SchoolMember.objects.create(user=user,school=school)
-        record(request.user,school.institution_id,'school.user.created',user.pk,'Alta de cuenta en escuela '+str(school.pk))
+            with transaction.atomic():
+                user=get_user_model().objects.create_user(**v)
+                InstitutionMember.objects.create(user=user,institution=school.institution)
+                member=SchoolMember.objects.create(user=user,school=school)
+                student=apply_profile(user,member,profile,creating=True)
+        except IntegrityError:raise ValidationError('Usuario o matrícula no disponible. No se vinculan cuentas ajenas automáticamente.')
+        record(request.user,school.institution_id,'school.user.created',user.pk,'Alta de cuenta en escuela '+str(school.pk)+'; tipo '+member.account_type)
+        if student:record(request.user,school.institution_id,'academic.student.created',student.pk,'Alta académica junto con cuenta escolar')
         return Response({'id':user.pk},status=201)
 
 class SchoolServiceCreate(AcademicView):

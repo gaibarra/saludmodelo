@@ -9,4 +9,4 @@ export const services = [
 export type ServiceSlug = (typeof services)[number]["slug"];
 export function serviceName(slug: string) { return services.find(s => s.slug === slug)?.name || slug; }
 export const siteName: Record<string,string> = { cholul: "Cholul", casita: "Casita", indistinta: "Cualquiera" };
-export const statusName: Record<string,string> = { pending: "Pendiente de confirmación", confirmed: "Confirmada", declined: "Sin disponibilidad", withdrawn: "Retirada" };
+export const statusName: Record<string,string> = { information:"Información pendiente", proposed:"Propuesta pendiente de aceptación", cancelled:"Cancelada", attended:"Asistió", absent:"No asistió", pending: "Pendiente de revisión", confirmed: "Confirmada", declined: "Sin disponibilidad", withdrawn: "Retirada" };

@@ -1,4 +1,5 @@
 "use client";
+import StudentRegistrationFields from "../../components/StudentRegistrationFields";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api, listApi, setCsrf } from "../../lib/api";
@@ -423,6 +424,7 @@ function Configuration({
     ),
   );
   const [institution, setInstitution] = useState(String(managed[0]?.id || ""));
+  const [accountReset, setAccountReset] = useState(0);
   const [service, setService] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -452,6 +454,13 @@ function Configuration({
         institution: Number(institution),
         school: school ? Number(school) : null,
         user: number(f, "user"),
+        ...(school
+          ? {
+              email: f.get("email"),
+              mobile: f.get("mobile"),
+              account_version: f.get("account_version"),
+            }
+          : {}),
         enrollment: f.get("enrollment"),
         program: f.get("program"),
       };
@@ -471,6 +480,7 @@ function Configuration({
     try {
       await api(`academic/${kind}/`, "POST", payload);
       form.reset();
+      if (kind === "students") setAccountReset((value) => value + 1);
       await onSaved();
       setMessage("Registro académico guardado.");
     } catch (e) {
@@ -570,31 +580,17 @@ function Configuration({
         </form>
         <form className="panel" onSubmit={(e) => save(e, "students")}>
           <h3>Registrar alumno</h3>
-          <label>
-            Cuenta del alumno
-            <select
-              aria-label="Cuenta del alumno"
-              name="user"
-              required
-              defaultValue=""
-            >
-              <option value="" disabled>
-                Seleccionar cuenta
-              </option>
-              {options.users
-                .filter(
-                  (u) =>
-                    u.institution === Number(institution) &&
-                    (!school || u.schools.includes(Number(school))) &&
-                    !students.some((s) => s.user === u.id),
-                )
-                .map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
-                ))}
-            </select>
-          </label>
+          <StudentRegistrationFields
+            school={school}
+            key={`${institution}:${school}:${accountReset}`}
+            disabled={busy}
+            accounts={options.users.filter(
+              (u) =>
+                u.institution === Number(institution) &&
+                (!school || u.schools.includes(Number(school))) &&
+                !students.some((s) => s.user === u.id),
+            )}
+          />
           <label>
             Matrícula
             <input name="enrollment" required maxLength={60} />

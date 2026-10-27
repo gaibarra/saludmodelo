@@ -224,6 +224,7 @@ export default function SchoolsPage() {
             {board.can_manage && management && (
               <>
                 <h2>Administración de {board.name}</h2>
+                <p><Link href={`/agenda?school=${board.id}`}>Configurar recursos y reservas de agenda</Link> · <Link href="/solicitudes-servicio">Consultar solicitudes y cobertura</Link></p>
                 <SchoolAccounts key={board.id} school={board.id} institution={board.institution} refreshToken={accountRevision} onChanged={async()=>{const m=await api<Management>(`schools/${board.id}/management/`);if(selectedSchool.current===board.id)setManagement(m)}} />
                 <div className="academic-two">
                   <form className="panel" onSubmit={(e) => save(e, "services")}>
@@ -298,6 +299,7 @@ export default function SchoolsPage() {
                     <label>
                       Función
                       <select aria-label="Función" name="role">
+                        <option value="scheduler">Responsable de atención y agenda</option>
                         <option value="clinical">Supervisor clínico</option>
                         <option value="manager">Responsable de servicio</option>
                         <option value="contributor">Colaborador</option>

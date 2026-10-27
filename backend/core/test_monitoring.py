@@ -117,7 +117,7 @@ class LocalMonitoringTests(SimpleTestCase):
         target='core.management.commands.worker_cycle.call_command'
         with patch(target) as commands:
             call_command('worker_cycle',state_dir=str(self.work),stdout=io.StringIO())
-            self.assertEqual([args.args[0] for args in commands.call_args_list],['tracking_reminders','worker','extract_evidence','process_ai','scheduled_reports'])
+            self.assertEqual([args.args[0] for args in commands.call_args_list],['expire_appointments','tracking_reminders','worker','extract_evidence','process_ai','scheduled_reports'])
         previous=m.read_json(self.work/'worker.json');self.assertEqual(previous['state'],'ok')
         with patch(target,side_effect=RuntimeError('SENSITIVE-CONTENT')):
             with self.assertRaises(CommandError):call_command('worker_cycle',state_dir=str(self.work),stdout=io.StringIO())

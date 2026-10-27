@@ -1,0 +1,401 @@
+"use client";
+import { FormEvent, useRef, useState } from "react";
+import { api } from "../lib/api";
+import { statusName } from "../app/portal/data";
+export type Resource = {
+  id: number;
+  name: string;
+  site: number;
+  site_name: string;
+  school: number;
+  kind: string;
+  professional: number | null;
+  services: number[];
+  active: boolean;
+  etag: number;
+};
+export type Proposal = {
+  id: number;
+  previous: number | null;
+  status: string;
+  site: number;
+  site_name: string;
+  timezone: string;
+  starts: string;
+  ends: string;
+  expires_at: string;
+  instructions: string;
+  acceptance_channel: string;
+  accepted_at: string | null;
+};
+export type Appointment = {
+  id: string;
+  service_id: number | null;
+  service_name: string;
+  preferred_site_name: string;
+  preferred_day: string | null;
+  status: string;
+  reason: string;
+  availability: string;
+  etag: number;
+  created_at: string;
+  first_response_at: string | null;
+  patient_name?: string;
+  patient_phone?: string;
+  patient_email?: string;
+  can_operate?: boolean;
+  coverage_issue?: string;
+  legacy_review: boolean;
+  proposals: Proposal[];
+  events: {
+    action: string;
+    message: string;
+    internal_note?: string;
+    actor?: string;
+    created_at: string;
+    channel: string;
+  }[];
+};
+const proposalNames: Record<string,string> = {held:"Reservada",accepted:"Aceptada",expired:"Vencida",released:"Liberada",cancelled:"Cancelada",completed:"Asistencia registrada"};
+const titles: Record<string, string> = {
+  request_information: "Pedir información",
+  respond: "Enviar información",
+  propose: "Proponer cita",
+  accept: "Aceptar propuesta",
+  accept_phone: "Registrar aceptación telefónica",
+  another_option: "Solicitar otra opción",
+  decline: "No disponible",
+  withdraw: "Retirar solicitud",
+  cancel: "Cancelar cita",
+  reopen: "Solicitar reprogramación",
+  attended: "Registrar asistencia",
+  absent: "Registrar inasistencia",
+  contact: "Registrar llamada",
+  note: "Nota interna",
+};
+export function AppointmentCard({
+  row,
+  staff = false,
+  resources = [],
+  refresh,
+}: {
+  row: Appointment;
+  staff?: boolean;
+  resources?: Resource[];
+  refresh: () => Promise<void>;
+}) {
+  const [action, setAction] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [site, setSite] = useState("");
+  const key = useRef<{ body: string; key: string } | null>(null);
+  const p = row.proposals.at(-1);
+  const workable = !staff || row.can_operate;
+  const choices = staff
+    ? ["pending", "information", "proposed"].includes(row.status)
+      ? [
+          ...(row.status === "pending"
+            ? ["propose", "request_information"]
+            : []),
+          "decline",
+          "contact",
+          "note",
+        ]
+      : row.status === "confirmed"
+        ? ["cancel", "attended", "absent", "contact", "note"]
+        : row.status === "cancelled"
+          ? ["reopen", "contact", "note"]
+          : ["attended", "absent"].includes(row.status)
+            ? ["attended", "absent", "note"]
+            : ["note"]
+    : row.status === "pending"
+      ? ["withdraw"]
+      : row.status === "information"
+        ? ["respond", "withdraw"]
+        : row.status === "proposed"
+          ? ["accept", "another_option", "withdraw"]
+          : row.status === "confirmed"
+            ? ["cancel"]
+            : row.status === "cancelled"
+              ? ["reopen"]
+              : [];
+  if (staff && row.status === "proposed") choices.unshift("accept_phone");
+  const offered = resources.filter(
+    (r) => r.active && r.services.includes(row.service_id || 0),
+  );
+  const sites = [...new Set(offered.map((r) => r.site))];
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const f = new FormData(e.currentTarget);
+    const v: Record<string, unknown> = {
+      version: row.etag,
+      action,
+      message: f.get("message") || "",
+    };
+    if (action === "propose")
+      Object.assign(v, {
+        starts: new Date(String(f.get("starts"))).toISOString(),
+        ends: new Date(String(f.get("ends"))).toISOString(),
+        site: Number(f.get("site")),
+        resources: f.getAll("resource").map(Number),
+        instructions: f.get("instructions") || "",
+      });
+    if (action === "accept" || action === "accept_phone") v.proposal = p?.id;
+    if (action === "accept_phone" || action === "contact")
+      Object.assign(v, {
+        contact_at: new Date(String(f.get("contact_at"))).toISOString(),
+        contact_person: f.get("contact_person"),
+        contact_result:
+          action === "accept_phone" ? "accepted" : f.get("contact_result"),
+        ...(action === "accept_phone"
+          ? { acceptance_note: f.get("acceptance_note") }
+          : {}),
+      });
+    const body = JSON.stringify(v);
+    if (key.current?.body !== body)
+      key.current = { body, key: crypto.randomUUID() };
+    v.client_key = key.current.key;
+    try {
+      await api(
+        `${staff ? "staff" : "public"}/appointments/${row.id}/${staff ? "decision" : "actions"}/`,
+        "POST",
+        v,
+      );
+      key.current = null;
+      setAction("");
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <article className="portal-request">
+      <h3>{row.service_name}</h3>
+      <strong>{statusName[row.status] || row.status}</strong>
+      {staff && (
+        <p>
+          {row.patient_name}
+          <br />
+          {row.patient_email} · {row.patient_phone}
+        </p>
+      )}
+      <p>
+        Solicitud: {new Date(row.created_at).toLocaleString("es-MX")}
+        {row.first_response_at &&
+          ` · Primera respuesta: ${Math.max(0, Math.round((+new Date(row.first_response_at) - +new Date(row.created_at)) / 60000))} minutos`}
+      </p>
+      <p>Sede preferida: {row.preferred_site_name}{row.preferred_day ? ` · Día preferido: ${row.preferred_day}` : ""}</p>
+      {row.reason && <p>Motivo general: {row.reason}</p>}
+      {row.availability && <p>Disponibilidad: {row.availability}</p>}
+      {staff && row.coverage_issue && <p role="status">{row.coverage_issue}</p>}
+      {row.legacy_review && (
+        <p>
+          Registro histórico pendiente de revisión. No se ha inferido
+          aceptación.
+        </p>
+      )}
+      {p && (
+        <section>
+          <h4>Última propuesta</h4>
+          <p>
+            {new Date(p.starts).toLocaleString("es-MX", {
+              timeZone: p.timezone,
+            })}{" "}
+            a{" "}
+            {new Date(p.ends).toLocaleString("es-MX", { timeZone: p.timezone })}{" "}
+            · {p.site_name} ({p.timezone})
+          </p>
+          <p>{p.instructions}</p>
+          {p.status === "held" && (
+            <p>
+              Acepta antes de {new Date(p.expires_at).toLocaleString("es-MX")}.
+            </p>
+          )}
+          {p.accepted_at && (
+            <p>
+              Aceptación:{" "}
+              {p.acceptance_channel === "phone"
+                ? "por teléfono"
+                : "desde la cuenta"}{" "}
+              · {new Date(p.accepted_at).toLocaleString("es-MX")}
+            </p>
+          )}
+        </section>
+      )}
+      <details>
+        <summary>Historial de solicitudes y citas</summary>
+        {row.proposals.map((proposal) => (
+          <p key={proposal.id}>
+            Propuesta {proposal.id}:{" "}
+            {new Date(proposal.starts).toLocaleString("es-MX", {
+              timeZone: proposal.timezone,
+            })}{" "}
+            · {proposal.site_name} · {proposalNames[proposal.status]||proposal.status}
+            {proposal.previous
+              ? ` · Sustituye propuesta ${proposal.previous}`
+              : ""}
+          </p>
+        ))}
+        {row.events.map((event, i) => (
+          <p key={i}>
+            {new Date(event.created_at).toLocaleString("es-MX")} ·{" "}
+            {event.actor || ""} {event.message}
+            {event.internal_note && (
+              <strong> · Interno: {event.internal_note}</strong>
+            )}
+          </p>
+        ))}
+      </details>
+      {workable && choices.length > 0 && (
+        <form onSubmit={submit}>
+          <label>
+            Acción
+            <select
+              aria-label={`Acción ${row.id}`}
+              value={action}
+              onChange={(e) => {
+                setAction(e.target.value);
+                setError("");
+              }}
+              required
+            >
+              <option value="">Seleccionar</option>
+              {choices.map((a) => (
+                <option key={a} value={a}>
+                  {titles[a]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {action && (
+            <>
+              <label>
+                {action === "note" ? "Nota interna" : "Motivo o mensaje"}
+                <textarea
+                  name="message"
+                  maxLength={2000}
+                  required={
+                    ![
+                      "accept",
+                      "accept_phone",
+                      "propose",
+                      "attended",
+                      "absent",
+                    ].includes(action) ||
+                    ["attended", "absent"].includes(row.status)
+                  }
+                />
+              </label>
+              {action === "propose" && (
+                <>
+                  <p>
+                    Capture las horas en la zona de este dispositivo:{" "}
+                    {Intl.DateTimeFormat().resolvedOptions().timeZone}.
+                  </p>
+                  <label>
+                    Inicio
+                    <input name="starts" type="datetime-local" required />
+                  </label>
+                  <label>
+                    Fin
+                    <input name="ends" type="datetime-local" required />
+                  </label>
+                  <label>
+                    Sede
+                    <select
+                      aria-label="Sede"
+                      name="site"
+                      value={site}
+                      onChange={(e) => setSite(e.target.value)}
+                      required
+                    >
+                      <option value="">Seleccionar</option>
+                      {sites.map((id) => (
+                        <option key={id} value={id}>
+                          {offered.find((r) => r.site === id)?.site_name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <fieldset>
+                    <legend>Recursos a reservar</legend>
+                    {offered
+                      .filter((r) => r.site === Number(site))
+                      .map((r) => (
+                        <label key={r.id}>
+                          <input type="checkbox" name="resource" value={r.id} />
+                          {r.name}
+                        </label>
+                      ))}
+                  </fieldset>
+                  <label>
+                    Instrucciones
+                    <textarea name="instructions" maxLength={2000} />
+                  </label>
+                </>
+              )}
+              {["accept_phone", "contact"].includes(action) && (
+                <>
+                  <label>
+                    Fecha y hora de llamada
+                    <input
+                      name="contact_at"
+                      type="datetime-local"
+                      step="1"
+                      required
+                    />
+                  </label>
+                  <label>
+                    Persona contactada (o destinatario si no respondió)
+                    <input name="contact_person" maxLength={150} required />
+                  </label>
+                  {action === "contact" ? (
+                    <label>
+                      Resultado
+                      <select aria-label="Resultado" name="contact_result">
+                        <option value="no_answer">No respondió</option>
+                        <option value="contacted">
+                          Contacto realizado, sin aceptación
+                        </option>
+                      </select>
+                    </label>
+                  ) : (
+                    <>
+                      <label>
+                        Observación de aceptación expresa
+                        <textarea
+                          name="acceptance_note"
+                          maxLength={500}
+                          required
+                        />
+                      </label>
+                      <label>
+                        <input type="checkbox" required />
+                        Hablé con el usuario y aceptó expresamente esta fecha,
+                        hora y sede.
+                      </label>
+                    </>
+                  )}
+                </>
+              )}
+              {action === "cancel" && (
+                <p>
+                  Se liberará el horario. Para reprogramar deberás solicitar una
+                  nueva propuesta y aceptarla.
+                </p>
+              )}
+              <button className="portal-button" disabled={busy}>
+                {busy ? "Guardando…" : titles[action]}
+              </button>
+            </>
+          )}
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </article>
+  );
+}

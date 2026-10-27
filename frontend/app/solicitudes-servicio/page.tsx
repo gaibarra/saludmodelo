@@ -23,6 +23,7 @@ export default function StaffRequests() {
   const [board, setBoard] = useState<Board>();
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
+  const [onlyMessages, setOnlyMessages] = useState(false);
   const [search, setSearch] = useState("");
   const refresh = useCallback(async () => {
     const s = await api<{ authenticated: boolean; csrf: string }>("session/");
@@ -32,6 +33,13 @@ export default function StaffRequests() {
   }, []);
   useEffect(() => {
     refresh().catch((e) => setError((e as Error).message));
+  }, [refresh]);
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible")
+        refresh().catch((e) => setError(e.message));
+    }, 60000);
+    return () => clearInterval(t);
   }, [refresh]);
   return (
     <main className="salud-portal portal-staff">
@@ -81,10 +89,19 @@ export default function StaffRequests() {
             }{" "}
             solicitudes pendientes de resolución.
           </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={onlyMessages}
+              onChange={(e) => setOnlyMessages(e.target.checked)}
+            />{" "}
+            Sólo aclaraciones pendientes de respuesta
+          </label>
           <div className="portal-request-list">
             {board.results
               .filter(
                 (r) =>
+                  (!onlyMessages || Boolean(r.pending_reply)) &&
                   (!filter || r.service_id === Number(filter)) &&
                   (!search ||
                     (r.patient_name || "")
@@ -100,7 +117,7 @@ export default function StaffRequests() {
               )
               .map((row) => (
                 <AppointmentCard
-                  key={row.id + ":" + row.etag}
+                  key={row.id}
                   row={row}
                   staff
                   resources={board.resources}

@@ -83,16 +83,39 @@ def proposal_item(p,staff=False):
     if staff:result.update(resources=list(p.resources.values_list('id',flat=True)),accepted_by=p.accepted_by_id,contact_at=p.contact_at,contact_person=p.contact_person,acceptance_note=p.acceptance_note)
     return result
 
-def item(row,staff=False,user=None):
+def patient_actions(row, p, now):
+    actions=[]
+    if row.status in ['pending','information','proposed']:
+        actions.append('withdraw')
+    if row.status=='information':actions.append('respond')
+    if row.status=='proposed' and p and p.status=='held' and p.expires_at>now:
+        actions.append('another_option')
+        if row.service and not readiness(row.service) and not p.resources.exclude(pk__in=usable_resources(row.service)).exists():actions.append('accept')
+    if row.status=='confirmed' and (p.starts if p else row.confirmed_start) and (p.starts if p else row.confirmed_start)>now:actions.append('cancel')
+    if row.status=='cancelled' and row.service and not readiness(row.service) and not AppointmentRequest.objects.filter(patient=row.patient,service=row.service,status__in=OPEN).exclude(pk=row.pk).exists():actions.append('reopen')
+    if row.status in OPEN and row.service and not row.service.archived_at:actions.append('message')
+    return actions
+
+def item(row,staff=False,user=None,summary=False):
     proposals=list(row.proposals.select_related('site').order_by('id'))
-    result={'id':str(row.public_id),'service':row.service_slug,'service_id':row.service_id,'service_name':row.service.name if row.service else row.service_slug,
+    now=timezone.now();latest=proposals[-1] if proposals else None
+    events=list(row.events.select_related('actor').order_by('id'))
+    correspondence=[e for e in events if e.action in ['message','respond','reply']]
+    pending_reply=row.status in OPEN and bool(correspondence and correspondence[-1].action in ['message','respond'])
+    public_messages=[e for e in events if e.message and e.action in ['message','respond','reply','request_information']]
+    last_message=public_messages[-1] if public_messages else None
+    result={'latest_message':{'sender':'Tú' if last_message.actor_id==row.patient.user_id else 'Equipo del servicio','message':last_message.message,'created_at':last_message.created_at} if last_message else None,
+        'server_time':now,'school':row.service.school_id if row.service else None,'school_name':row.service.school.name if row.service and row.service.school else '',
+        'allowed_actions':patient_actions(row,latest,now) if not staff else [],'pending_reply':pending_reply,
+        'schedule_finished':bool(row.status=='confirmed' and latest and latest.ends<=now),
+        'id':str(row.public_id),'service':row.service_slug,'service_id':row.service_id,'service_name':row.service.name if row.service else row.service_slug,
         'site_preference':row.site_preference,'preferred_site':row.preferred_site_id,'preferred_site_name':row.preferred_site.name if row.preferred_site_id else {'cholul':'Cholul','casita':'Casita'}.get(row.site_preference,'Cualquiera'),'preferred_day':row.preferred_day,
         'status':row.status,'reason':row.reason,'availability':row.availability,'etag':row.etag,'created_at':row.created_at,
         'confirmed_start':row.confirmed_start,'confirmed_site':row.confirmed_site,'first_response_at':row.first_response_at,
-        'proposals':[proposal_item(p,staff) for p in proposals],
-        'events':[{'action':e.action,'channel':e.channel,'message':e.message,'created_at':e.created_at,
+        'proposals':[proposal_item(p,staff) for p in (proposals[-1:] if summary else proposals)],
+        'events':[{'sender':'Tú' if e.actor_id==row.patient.user_id else ('Equipo del servicio' if e.actor_id else 'Sistema'),'action':e.action,'channel':e.channel,'message':e.message,'created_at':e.created_at,
                    **({'actor':person_name(e.actor) if e.actor else 'Sistema','internal_note':e.internal_note,'details':e.details} if staff else {})}
-                  for e in row.events.select_related('actor').order_by('id') if staff or e.message],
+                  for e in ([] if summary else events) if staff or e.message],
         'legacy_review':row.service_id is None or (row.status=='confirmed' and not proposals)}
     if staff:result.update(patient_name=person_name(row.patient.user),patient_email=row.patient.email_normalized,patient_phone=row.patient.phone,
         can_operate=bool(row.service and can_operate(user,row.service)),coverage_issue=readiness(row.service) if row.service else 'Servicio histórico pendiente de identificar')
@@ -115,7 +138,7 @@ class AgendaRequestInput(StrictSerializer):
 class AgendaActionInput(StrictSerializer):
     version=serializers.IntegerField(min_value=1)
     client_key=serializers.UUIDField()
-    action=serializers.ChoiceField(choices=['request_information','respond','propose','accept','accept_phone','another_option','decline','withdraw','cancel','reopen','attended','absent','contact','note'])
+    action=serializers.ChoiceField(choices=['request_information','respond','propose','accept','accept_phone','another_option','decline','withdraw','cancel','reopen','attended','absent','contact','note','message','reply'])
     message=serializers.CharField(max_length=2000,allow_blank=True,default='')
     internal_note=serializers.CharField(max_length=2000,allow_blank=True,default='')
     starts=serializers.DateTimeField(required=False)
@@ -135,7 +158,11 @@ class PatientRequests(APIView):
         profile=patient(request.user)
         rows=AppointmentRequest.objects.filter(patient=profile)
         expire_requests(rows.values('pk'))
-        return private({'results':[item(r) for r in rows.select_related('service').order_by('-id')]})
+        rows=rows.select_related('service__school','patient__user')
+        if request.query_params.get('view')=='summary':
+            from .portal_account import summary_page
+            return summary_page(request, rows)
+        return private({'results':[item(r) for r in rows.order_by('-id')]})
     @extend_schema(request=AgendaRequestInput,responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self,request):
@@ -154,7 +181,7 @@ class PatientRequests(APIView):
             return private(item(old))
         service=Service.objects.select_for_update().get(pk=service.pk)
         issue=readiness(service)
-        if issue:raise ValidationError(issue)
+        if issue:raise ValidationError('Este servicio aún no recibe solicitudes. Consulta su contacto en el directorio.')
         if v.get('preferred_site') and not usable_resources(service).filter(site_id=v['preferred_site']).exists():raise ValidationError('Sede no disponible en este servicio.')
         if AppointmentRequest.objects.filter(patient=profile,service=service,status__in=OPEN).exists():raise ValidationError('Ya tiene una solicitud abierta para este servicio.')
         row=AppointmentRequest.objects.create(patient=profile,service_slug=service.public_slug or str(service.pk),client_key=v['client_key'],**values)
@@ -201,7 +228,7 @@ def private(data,status=200):
 def perform(request,initial,staff,payload=None):
     v=payload if payload is not None else validated(AgendaActionInput,request)
     if not staff:
-        if v['action'] not in ['respond','accept','another_option','withdraw','cancel','reopen']:raise PermissionDenied('Acción reservada al responsable de agenda.')
+        if v['action'] not in ['respond','accept','another_option','withdraw','cancel','reopen','message']:raise PermissionDenied('Acción reservada al responsable de agenda.')
         if v['internal_note'] or any(k in v for k in ['contact_at','contact_person','contact_result','acceptance_note','resources','site','starts','ends']):raise ValidationError('Campos reservados al personal.')
     # Expiration commits independently even if the following request is stale.
     expire_requests([initial.pk])
@@ -224,7 +251,7 @@ def perform(request,initial,staff,payload=None):
         p=row.proposals.order_by('-id').first()
         details={'previous_status':before}
         message=v['message']
-        if action in ['request_information','respond','another_option','decline','withdraw','cancel','reopen','contact','note'] and not message:raise ValidationError('Indique el motivo o mensaje.')
+        if action in ['request_information','respond','another_option','decline','withdraw','cancel','reopen','contact','note','message','reply'] and not message:raise ValidationError('Indique el motivo o mensaje.')
         def need(states):
             if row.status not in states:raise ValidationError('Acción incompatible con el estado actual.')
         def release(status):
@@ -247,6 +274,11 @@ def perform(request,initial,staff,payload=None):
             if not p or p.status!='held' or p.pk!=v.get('proposal') or p.expires_at<=now:raise ValidationError('La propuesta ya no está vigente.')
             if not service or readiness(service):raise ValidationError('El servicio requiere revisión antes de confirmar.')
             if p.resources.exclude(pk__in=usable_resources(service)).exists():raise ValidationError('Algún recurso ya no está disponible; solicite otra propuesta.')
+            # Patient profile was locked first: concurrent cross-school acceptances serialize.
+            overlap=AppointmentProposal.objects.filter(request__patient=row.patient,request__status__in=['confirmed','attended'],status__in=['accepted','completed'],starts__lt=p.ends,ends__gt=p.starts).exclude(request=row).select_related('request').first()
+            if overlap:
+                if staff:raise ValidationError('El usuario tiene una cita incompatible con este horario. Solicite otra opción.')
+                raise ValidationError({'detail':'Ya tienes una cita confirmada que se cruza con este horario. Solicita otra opción.','conflicting_request':str(overlap.request.public_id)})
             if action=='accept_phone':
                 if v.get('contact_result')!='accepted' or not v.get('contact_person') or not v.get('contact_at') or not v.get('acceptance_note'):raise ValidationError('Registre aceptación expresa, fecha, persona contactada y observación.')
                 if not p.created_at.replace(microsecond=0)<=v['contact_at']<=now:raise ValidationError('La llamada debe corresponder a esta propuesta y no estar en el futuro.')
@@ -276,6 +308,10 @@ def perform(request,initial,staff,payload=None):
             if now<(p.starts if action=='attended' else p.ends):raise ValidationError('Aún no corresponde registrar este resultado.')
             if before in ['attended','absent'] and not message:raise ValidationError('Indique motivo de corrección.')
             row.status=action;p.status='completed';p.save(update_fields=['status']);message=message or ('Asistencia registrada.' if action=='attended' else 'Inasistencia registrada.')
+        elif action in ['message','reply']:
+            need(OPEN)
+            if not service or service.archived_at:raise ValidationError('Este servicio ya no admite mensajes nuevos.')
+            if (action=='reply') != staff:raise PermissionDenied('Acción no autorizada para esta cuenta.')
         elif action=='contact':
             if not v.get('contact_at') or v['contact_at']>now or not v.get('contact_person') or v.get('contact_result') not in ['no_answer','contacted']:raise ValidationError('Registre fecha, contacto y resultado; para aceptar use la acción específica.')
             details.update(contact_at=v['contact_at'].isoformat(),contact_person=v['contact_person'],contact_result=v['contact_result'])

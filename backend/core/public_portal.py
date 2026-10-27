@@ -98,7 +98,7 @@ class PublicServices(APIView):
         for service in Service.objects.filter(archived_at__isnull=True,school__isnull=False,kind='service').select_related('school').order_by('school__name','name','id'):
             issue=readiness(service)
             real.append({'id':service.pk,'name':service.name,'school':service.school_id,'school_name':service.school.name,'area':service_area(service),
-                         'request_enabled':settings.PATIENT_PORTAL_ENABLED and not issue,'availability_note':issue,
+                         'request_enabled':settings.PATIENT_PORTAL_ENABLED and not issue,'availability_note':'Aún no recibe solicitudes.' if issue else '',
                          'sites':list(Site.objects.filter(archived_at__isnull=True,agendaresource__services=service,agendaresource__active=True).distinct().values('id','name','timezone'))})
         return Response({'services':[{'slug':slug,'name':name,'summary':summary,'request_enabled':slug in available} for slug,name,summary in PUBLIC_SERVICES],'real_services':real,'appointments_enabled':settings.PATIENT_PORTAL_ENABLED,'published_services':[public_item(row) for row in published_services()]})
 

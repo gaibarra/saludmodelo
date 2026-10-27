@@ -100,3 +100,6 @@ urlpatterns += [
 
 from core.school_users import SchoolAccountName
 urlpatterns += [path("api/v1/schools/<int:pk>/accounts/<int:user>/name/",SchoolAccountName.as_view())]
+
+from core.portal_account import PatientContact,PatientDetail
+urlpatterns += [path("api/v1/public/profile/",PatientContact.as_view()),path("api/v1/public/appointments/<uuid:public_id>/",PatientDetail.as_view())]

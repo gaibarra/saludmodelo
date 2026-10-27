@@ -1,4 +1,5 @@
 import Link from "next/link";
+import PortalStaffLink from "../../components/PortalStaffLink";
 import InstitutionalLogo from "../../components/InstitutionalLogo";
 import { services } from "./data";
 import "./portal.css";
@@ -22,7 +23,7 @@ export default function PortalLayout({
           <Link href="/#servicios">Servicios</Link>
           <Link href="/portal/directorio">Directorio</Link>
           <Link href="/portal/cuenta">Mi cuenta</Link>
-          <Link href="/personal" className="portal-staff-entry">Acceso del personal</Link>
+          <PortalStaffLink/>
         </nav>
       </header>
       <nav className="portal-tabs" aria-label="Servicios de salud">
@@ -45,7 +46,7 @@ export default function PortalLayout({
         <div>
           <Link href="/portal/directorio">Directorio</Link>
           <Link href="/portal/cuenta">Mi cuenta</Link>
-          <Link href="/personal">Acceso del personal</Link>
+          <PortalStaffLink/>
         </div>
       </footer>
     </div>

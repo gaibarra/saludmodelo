@@ -1,6 +1,7 @@
 "use client";
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { friendlyError } from "../lib/portal";
 import { statusName } from "../app/portal/data";
 export type Resource = {
   id: number;
@@ -30,6 +31,16 @@ export type Proposal = {
 };
 export type Appointment = {
   id: string;
+  school_name?: string;
+  server_time?: string;
+  allowed_actions?: string[];
+  pending_reply?: boolean;
+  latest_message?: {
+    sender: string;
+    message: string;
+    created_at: string;
+  } | null;
+  schedule_finished?: boolean;
   service_id: number | null;
   service_name: string;
   preferred_site_name: string;
@@ -40,6 +51,7 @@ export type Appointment = {
   etag: number;
   created_at: string;
   first_response_at: string | null;
+  confirmed_start?: string | null;
   patient_name?: string;
   patient_phone?: string;
   patient_email?: string;
@@ -48,6 +60,7 @@ export type Appointment = {
   legacy_review: boolean;
   proposals: Proposal[];
   events: {
+    sender?: string;
     action: string;
     message: string;
     internal_note?: string;
@@ -56,7 +69,14 @@ export type Appointment = {
     channel: string;
   }[];
 };
-const proposalNames: Record<string,string> = {held:"Reservada",accepted:"Aceptada",expired:"Vencida",released:"Liberada",cancelled:"Cancelada",completed:"Asistencia registrada"};
+const proposalNames: Record<string, string> = {
+  held: "Reservada",
+  accepted: "Aceptada",
+  expired: "Vencida",
+  released: "Liberada",
+  cancelled: "Cancelada",
+  completed: "Asistencia registrada",
+};
 const titles: Record<string, string> = {
   request_information: "Pedir información",
   respond: "Enviar información",
@@ -72,26 +92,48 @@ const titles: Record<string, string> = {
   absent: "Registrar inasistencia",
   contact: "Registrar llamada",
   note: "Nota interna",
+  message: "Enviar aclaración",
+  reply: "Responder aclaración",
 };
 export function AppointmentCard({
   row,
   staff = false,
   resources = [],
   refresh,
+  onOpenRequest,
 }: {
   row: Appointment;
   staff?: boolean;
   resources?: Resource[];
   refresh: () => Promise<void>;
+  onOpenRequest?: (id: string) => void;
 }) {
   const [action, setAction] = useState("");
+  const [actionVersion, setActionVersion] = useState(row.etag);
+  const [clock, setClock] = useState(Date.now());
+  const received = useRef({ time: Date.now(), server: row.server_time });
+  useEffect(() => {
+    received.current = { time: Date.now(), server: row.server_time };
+    setClock(Date.now());
+  }, [row.server_time]);
+  useEffect(() => {
+    const t = setInterval(() => setClock(Date.now()), 15000);
+    return () => clearInterval(t);
+  }, []);
+  const now = received.current.server
+    ? new Date(received.current.server).getTime() +
+      clock -
+      received.current.time
+    : clock;
+  const changed = Boolean(action && actionVersion !== row.etag);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState("");
   const [site, setSite] = useState("");
   const key = useRef<{ body: string; key: string } | null>(null);
   const p = row.proposals.at(-1);
   const workable = !staff || row.can_operate;
-  const choices = staff
+  let choices = staff
     ? ["pending", "information", "proposed"].includes(row.status)
       ? [
           ...(row.status === "pending"
@@ -120,17 +162,38 @@ export function AppointmentCard({
               ? ["reopen"]
               : [];
   if (staff && row.status === "proposed") choices.unshift("accept_phone");
+  if (!staff && row.allowed_actions) choices = row.allowed_actions;
+  if (
+    staff &&
+    row.can_operate &&
+    ["pending", "information", "proposed", "confirmed"].includes(row.status)
+  )
+    choices.push("reply");
+  choices = choices.filter((a) => {
+    if (["accept", "accept_phone", "another_option"].includes(a))
+      return Boolean(p && p.status === "held" && +new Date(p.expires_at) > now);
+    if (a === "cancel")
+      return Boolean(
+        (p?.starts || row.confirmed_start) &&
+        +new Date((p?.starts || row.confirmed_start)!) > now,
+      );
+    if (a === "attended") return Boolean(p && +new Date(p.starts) <= now);
+    if (a === "absent") return Boolean(p && +new Date(p.ends) <= now);
+    return true;
+  });
   const offered = resources.filter(
     (r) => r.active && r.services.includes(row.service_id || 0),
   );
   const sites = [...new Set(offered.map((r) => r.site))];
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy || changed || !choices.includes(action)) return;
     setBusy(true);
     setError("");
+    setConflict("");
     const f = new FormData(e.currentTarget);
     const v: Record<string, unknown> = {
-      version: row.etag,
+      version: actionVersion,
       action,
       message: f.get("message") || "",
     };
@@ -168,6 +231,16 @@ export function AppointmentCard({
       await refresh();
     } catch (e) {
       setError((e as Error).message);
+      try {
+        const data = JSON.parse((e as Error).message);
+        if (!staff && typeof data.conflicting_request === "string")
+          setConflict(data.conflicting_request);
+      } catch {}
+      try {
+        await refresh();
+      } catch {
+        /* Preserve the form and original error when offline. */
+      }
     } finally {
       setBusy(false);
     }
@@ -175,6 +248,15 @@ export function AppointmentCard({
   return (
     <article className="portal-request">
       <h3>{row.service_name}</h3>
+      {row.school_name && <p>{row.school_name}</p>}
+      {staff && row.pending_reply && (
+        <p role="status">
+          <strong>Aclaración pendiente de respuesta</strong>
+        </p>
+      )}
+      {row.schedule_finished && (
+        <p>Horario concluido; asistencia pendiente de registrar.</p>
+      )}
       <strong>{statusName[row.status] || row.status}</strong>
       {staff && (
         <p>
@@ -185,10 +267,14 @@ export function AppointmentCard({
       )}
       <p>
         Solicitud: {new Date(row.created_at).toLocaleString("es-MX")}
-        {row.first_response_at &&
+        {staff &&
+          row.first_response_at &&
           ` · Primera respuesta: ${Math.max(0, Math.round((+new Date(row.first_response_at) - +new Date(row.created_at)) / 60000))} minutos`}
       </p>
-      <p>Sede preferida: {row.preferred_site_name}{row.preferred_day ? ` · Día preferido: ${row.preferred_day}` : ""}</p>
+      <p>
+        Sede preferida: {row.preferred_site_name}
+        {row.preferred_day ? ` · Día preferido: ${row.preferred_day}` : ""}
+      </p>
       {row.reason && <p>Motivo general: {row.reason}</p>}
       {row.availability && <p>Disponibilidad: {row.availability}</p>}
       {staff && row.coverage_issue && <p role="status">{row.coverage_issue}</p>}
@@ -207,12 +293,18 @@ export function AppointmentCard({
             })}{" "}
             a{" "}
             {new Date(p.ends).toLocaleString("es-MX", { timeZone: p.timezone })}{" "}
-            · {p.site_name} ({p.timezone})
+            · {p.site_name} (hora local de la sede)
           </p>
           <p>{p.instructions}</p>
           {p.status === "held" && (
             <p>
-              Acepta antes de {new Date(p.expires_at).toLocaleString("es-MX")}.
+              {+new Date(p.expires_at) <= now
+                ? "Propuesta vencida desde "
+                : "Acepta antes de "}
+              {new Date(p.expires_at).toLocaleString("es-MX", {
+                timeZone: p.timezone,
+              })}
+              .
             </p>
           )}
           {p.accepted_at && (
@@ -226,6 +318,15 @@ export function AppointmentCard({
           )}
         </section>
       )}
+      {row.latest_message && (
+        <section>
+          <h4>Último mensaje</h4>
+          <p>
+            <strong>{row.latest_message.sender}</strong>:{" "}
+            {row.latest_message.message}
+          </p>
+        </section>
+      )}
       <details>
         <summary>Historial de solicitudes y citas</summary>
         {row.proposals.map((proposal) => (
@@ -234,7 +335,8 @@ export function AppointmentCard({
             {new Date(proposal.starts).toLocaleString("es-MX", {
               timeZone: proposal.timezone,
             })}{" "}
-            · {proposal.site_name} · {proposalNames[proposal.status]||proposal.status}
+            · {proposal.site_name} ·{" "}
+            {proposalNames[proposal.status] || proposal.status}
             {proposal.previous
               ? ` · Sustituye propuesta ${proposal.previous}`
               : ""}
@@ -243,159 +345,209 @@ export function AppointmentCard({
         {row.events.map((event, i) => (
           <p key={i}>
             {new Date(event.created_at).toLocaleString("es-MX")} ·{" "}
-            {event.actor || ""} {event.message}
+            {staff ? event.actor || "" : event.sender || "Sistema"}:{" "}
+            {event.message}
             {event.internal_note && (
               <strong> · Interno: {event.internal_note}</strong>
             )}
           </p>
         ))}
       </details>
-      {workable && choices.length > 0 && (
+      {changed && (
+        <p role="alert">
+          La solicitud cambió. Tu texto se conserva. Revisa el estado y la
+          propuesta antes de continuar.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setActionVersion(row.etag);
+              if (!choices.includes(action)) setAction("");
+            }}
+          >
+            Ya revisé los cambios
+          </button>
+        </p>
+      )}
+      {workable && (choices.length > 0 || action) && (
         <form onSubmit={submit}>
-          <label>
-            Acción
-            <select
-              aria-label={`Acción ${row.id}`}
-              value={action}
-              onChange={(e) => {
-                setAction(e.target.value);
-                setError("");
-              }}
-              required
-            >
-              <option value="">Seleccionar</option>
-              {choices.map((a) => (
-                <option key={a} value={a}>
-                  {titles[a]}
-                </option>
-              ))}
-            </select>
-          </label>
-          {action && (
-            <>
-              <label>
-                {action === "note" ? "Nota interna" : "Motivo o mensaje"}
-                <textarea
-                  name="message"
-                  maxLength={2000}
-                  required={
-                    ![
-                      "accept",
-                      "accept_phone",
-                      "propose",
-                      "attended",
-                      "absent",
-                    ].includes(action) ||
-                    ["attended", "absent"].includes(row.status)
-                  }
-                />
-              </label>
-              {action === "propose" && (
-                <>
+          <fieldset
+            disabled={busy}
+            style={{ border: 0, padding: 0, margin: 0 }}
+          >
+            <label>
+              Acción
+              <select
+                aria-label={`Acción ${row.id}`}
+                value={action}
+                onChange={(e) => {
+                  setAction(e.target.value);
+                  setActionVersion(row.etag);
+                  setError("");
+                }}
+                required
+              >
+                <option value="">Seleccionar</option>
+                {choices.map((a) => (
+                  <option key={a} value={a}>
+                    {titles[a]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {action && (
+              <>
+                {["message", "reply"].includes(action) && (
                   <p>
-                    Capture las horas en la zona de este dispositivo:{" "}
-                    {Intl.DateTimeFormat().resolvedOptions().timeZone}.
+                    Escribe una aclaración sobre esta solicitud, sin historia
+                    clínica ni documentos. No es un chat de respuesta inmediata.
                   </p>
+                )}
+                {action === "accept" && p && (
                   <label>
-                    Inicio
-                    <input name="starts" type="datetime-local" required />
+                    <input type="checkbox" required /> Confirmo que acepto la
+                    fecha, hora, duración y sede de esta propuesta.
                   </label>
-                  <label>
-                    Fin
-                    <input name="ends" type="datetime-local" required />
-                  </label>
-                  <label>
-                    Sede
-                    <select
-                      aria-label="Sede"
-                      name="site"
-                      value={site}
-                      onChange={(e) => setSite(e.target.value)}
-                      required
-                    >
-                      <option value="">Seleccionar</option>
-                      {sites.map((id) => (
-                        <option key={id} value={id}>
-                          {offered.find((r) => r.site === id)?.site_name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <fieldset>
-                    <legend>Recursos a reservar</legend>
-                    {offered
-                      .filter((r) => r.site === Number(site))
-                      .map((r) => (
-                        <label key={r.id}>
-                          <input type="checkbox" name="resource" value={r.id} />
-                          {r.name}
-                        </label>
-                      ))}
-                  </fieldset>
-                  <label>
-                    Instrucciones
-                    <textarea name="instructions" maxLength={2000} />
-                  </label>
-                </>
-              )}
-              {["accept_phone", "contact"].includes(action) && (
-                <>
-                  <label>
-                    Fecha y hora de llamada
-                    <input
-                      name="contact_at"
-                      type="datetime-local"
-                      step="1"
-                      required
-                    />
-                  </label>
-                  <label>
-                    Persona contactada (o destinatario si no respondió)
-                    <input name="contact_person" maxLength={150} required />
-                  </label>
-                  {action === "contact" ? (
+                )}
+                <label>
+                  {action === "note" ? "Nota interna" : "Motivo o mensaje"}
+                  <textarea
+                    name="message"
+                    maxLength={2000}
+                    required={
+                      ![
+                        "accept",
+                        "accept_phone",
+                        "propose",
+                        "attended",
+                        "absent",
+                      ].includes(action) ||
+                      ["attended", "absent"].includes(row.status)
+                    }
+                  />
+                </label>
+                {action === "propose" && (
+                  <>
+                    <p>
+                      Capture las horas en la zona de este dispositivo:{" "}
+                      {Intl.DateTimeFormat().resolvedOptions().timeZone}.
+                    </p>
                     <label>
-                      Resultado
-                      <select aria-label="Resultado" name="contact_result">
-                        <option value="no_answer">No respondió</option>
-                        <option value="contacted">
-                          Contacto realizado, sin aceptación
-                        </option>
+                      Inicio
+                      <input name="starts" type="datetime-local" required />
+                    </label>
+                    <label>
+                      Fin
+                      <input name="ends" type="datetime-local" required />
+                    </label>
+                    <label>
+                      Sede
+                      <select
+                        aria-label="Sede"
+                        name="site"
+                        value={site}
+                        onChange={(e) => setSite(e.target.value)}
+                        required
+                      >
+                        <option value="">Seleccionar</option>
+                        {sites.map((id) => (
+                          <option key={id} value={id}>
+                            {offered.find((r) => r.site === id)?.site_name}
+                          </option>
+                        ))}
                       </select>
                     </label>
-                  ) : (
-                    <>
+                    <fieldset>
+                      <legend>Recursos a reservar</legend>
+                      {offered
+                        .filter((r) => r.site === Number(site))
+                        .map((r) => (
+                          <label key={r.id}>
+                            <input
+                              type="checkbox"
+                              name="resource"
+                              value={r.id}
+                            />
+                            {r.name}
+                          </label>
+                        ))}
+                    </fieldset>
+                    <label>
+                      Instrucciones
+                      <textarea name="instructions" maxLength={2000} />
+                    </label>
+                  </>
+                )}
+                {["accept_phone", "contact"].includes(action) && (
+                  <>
+                    <label>
+                      Fecha y hora de llamada
+                      <input
+                        name="contact_at"
+                        type="datetime-local"
+                        step="1"
+                        required
+                      />
+                    </label>
+                    <label>
+                      Persona contactada (o destinatario si no respondió)
+                      <input name="contact_person" maxLength={150} required />
+                    </label>
+                    {action === "contact" ? (
                       <label>
-                        Observación de aceptación expresa
-                        <textarea
-                          name="acceptance_note"
-                          maxLength={500}
-                          required
-                        />
+                        Resultado
+                        <select aria-label="Resultado" name="contact_result">
+                          <option value="no_answer">No respondió</option>
+                          <option value="contacted">
+                            Contacto realizado, sin aceptación
+                          </option>
+                        </select>
                       </label>
-                      <label>
-                        <input type="checkbox" required />
-                        Hablé con el usuario y aceptó expresamente esta fecha,
-                        hora y sede.
-                      </label>
-                    </>
-                  )}
-                </>
-              )}
-              {action === "cancel" && (
-                <p>
-                  Se liberará el horario. Para reprogramar deberás solicitar una
-                  nueva propuesta y aceptarla.
-                </p>
-              )}
-              <button className="portal-button" disabled={busy}>
-                {busy ? "Guardando…" : titles[action]}
-              </button>
-            </>
-          )}
+                    ) : (
+                      <>
+                        <label>
+                          Observación de aceptación expresa
+                          <textarea
+                            name="acceptance_note"
+                            maxLength={500}
+                            required
+                          />
+                        </label>
+                        <label>
+                          <input type="checkbox" required />
+                          Hablé con el usuario y aceptó expresamente esta fecha,
+                          hora y sede.
+                        </label>
+                      </>
+                    )}
+                  </>
+                )}
+                {action === "cancel" && (
+                  <p>
+                    Se liberará el horario. Para reprogramar deberás solicitar
+                    una nueva propuesta y aceptarla.
+                  </p>
+                )}
+                <button
+                  className="portal-button"
+                  disabled={busy || changed || !choices.includes(action)}
+                >
+                  {busy ? "Guardando…" : titles[action]}
+                </button>
+              </>
+            )}
+          </fieldset>
         </form>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert">
+          {friendlyError(error)}{" "}
+          {conflict && onOpenRequest && (
+            <button type="button" onClick={() => onOpenRequest(conflict)}>
+              Ver mi cita incompatible
+            </button>
+          )}
+        </p>
+      )}
     </article>
   );
 }

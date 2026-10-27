@@ -17,24 +17,30 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
     .getByLabel("Contraseña", { exact: true })
     .fill(process.env.E2E_PASSWORD!);
   await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Solicitar atención" }),
-  ).toBeVisible();
-  const label = (
-    await page
-      .getByLabel("Servicio", { exact: true })
-      .locator("option")
-      .allTextContents()
-  ).find((x) => x.endsWith("Servicio de ensayo odontologia"))!;
-  await page.getByLabel("Servicio", { exact: true }).selectOption({ label });
   await page
-    .getByLabel("Motivo general (sin historia clínica)")
+    .getByRole("button", { name: "Solicitar servicios", exact: true })
+    .click();
+  await page
+    .getByLabel("Servicio de ensayo odontologia", { exact: true })
+    .check();
+  await page
+    .getByLabel("Motivo general, sin historia clínica")
     .fill("Consulta inicial");
   await page.getByLabel("Disponibilidad preferida").fill("Tardes");
+  await page.getByRole("button", { name: "Revisar solicitudes" }).click();
   await page
-    .getByRole("button", { name: "Enviar solicitud", exact: true })
+    .getByRole("button", { name: "Enviar solicitudes", exact: true })
     .click();
-  await expect(page.locator(".portal-request")).toHaveCount(1);
+  await page
+    .getByRole("button", { name: "Ver solicitud", exact: true })
+    .click();
+  async function showOwn(section = "Necesita tu respuesta") {
+    await page.getByRole("button", { name: new RegExp("^" + section) }).click();
+    await page
+      .getByRole("button", { name: "Ver detalle y acciones" })
+      .first()
+      .click();
+  }
   const staffContext = await browser.newContext();
   const staff = await staffContext.newPage();
   staff.setDefaultTimeout(15000);
@@ -65,7 +71,8 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
       card.getByText("Información pendiente", { exact: true }),
     ).toBeVisible();
     await page.reload();
-    const own = page.locator(".portal-request");
+    await showOwn();
+    const own = page.locator(".portal-detail .portal-request");
     await own.getByRole("combobox", { name: /Acción/ }).selectOption("respond");
     await own.getByLabel("Motivo o mensaje").fill("Después de las 16 horas");
     await own
@@ -94,7 +101,13 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
     }
     await propose();
     await page.reload();
+    await showOwn();
     await own.getByRole("combobox", { name: /Acción/ }).selectOption("accept");
+    await own
+      .getByLabel(
+        "Confirmo que acepto la fecha, hora, duración y sede de esta propuesta.",
+      )
+      .check();
     await own
       .getByRole("button", { name: "Aceptar propuesta", exact: true })
       .click();
@@ -144,13 +157,14 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
       .click();
     await expect(card.getByText("Confirmada", { exact: true })).toBeVisible();
     await page.reload();
+    await showOwn("Próximas citas");
     await expect(own).toContainText("Aceptación: por teléfono");
     await own
       .getByText("Historial de solicitudes y citas", { exact: true })
       .click();
     await expect(own).toContainText("Cambio de disponibilidad");
     await expect(own).toContainText("Sustituye propuesta");
-    await own.screenshot({path:"../docs/capturas/agenda-aceptacion-0.41.0.png"});
+    await own.screenshot({ path: "../docs/capturas/portal-agenda-0.43.0.png" });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(
       await page.evaluate(
@@ -191,11 +205,9 @@ test("agenda: Dirección configura recursos y consulta sin operar citas", async 
   await expect(
     page.getByRole("heading", { name: "Registrar recurso real" }),
   ).toBeVisible();
-  const form = page
-    .locator("form")
-    .filter({
-      has: page.getByRole("heading", { name: "Registrar recurso real" }),
-    });
+  const form = page.locator("form").filter({
+    has: page.getByRole("heading", { name: "Registrar recurso real" }),
+  });
   await form
     .getByLabel("Nombre", { exact: true })
     .fill("Sillón adicional de ensayo");

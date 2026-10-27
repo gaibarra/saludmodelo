@@ -1,19 +1,13 @@
 "use client";
 import { FormEvent, Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { api, setCsrf } from "../../../lib/api";
+import PatientDashboard from "../../../components/PatientDashboard";
 import {
-  AppointmentCard,
-  Appointment,
-} from "../../../components/AppointmentCards";
-type RealService = {
-  id: number;
-  name: string;
-  school_name: string;
-  area: string;
-  request_enabled: boolean;
-  sites: { id: number; name: string }[];
-};
+  friendlyError,
+  loadPortalSession,
+  invalidatePortalSession,
+} from "../../../lib/portal";
+import { api, setCsrf } from "../../../lib/api";
 type Session = {
   enabled: boolean;
   authenticated: boolean;
@@ -23,45 +17,21 @@ type Session = {
 };
 function AccountContent() {
   const search = useSearchParams();
-  const initial = search.get("servicio") || "odontologia";
-  const [available, setAvailable] = useState<string[]>([]);
-  const [catalogue, setCatalogue] = useState<RealService[]>([]);
+  const initial = search.get("servicio") || "";
   const [session, setSession] = useState<Session>();
-  const [items, setItems] = useState<Appointment[]>([]);
+
   const [mode, setMode] = useState<"login" | "register">("register");
-  const [service, setService] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const refresh = useCallback(async () => {
-    const [s, catalog] = await Promise.all([
-      api<Session>("public/session/"),
-      api<{ real_services: RealService[] }>("public/services/"),
-    ]);
-    setCatalogue(catalog.real_services);
-    setAvailable(
-      catalog.real_services
-        .filter((s) => s.request_enabled)
-        .map((s) => String(s.id)),
-    );
-    setService(
-      (current) =>
-        current ||
-        String(
-          catalog.real_services.find((s) => s.area === initial)?.id ||
-            catalog.real_services[0]?.id ||
-            "",
-        ),
-    );
+    const s = await loadPortalSession();
     setCsrf(s.csrf);
     setSession(s);
-    if (s.authenticated) {
-      const rows = await api<{ results: Appointment[] }>(
-        "public/appointments/",
-      );
-      setItems(rows.results);
-    } else setItems([]);
-  }, [initial]);
+    window.dispatchEvent(
+      new CustomEvent("portal-session-changed", { detail: s.authenticated }),
+    );
+  }, []);
   useEffect(() => {
     refresh().catch((e) => setError((e as Error).message));
   }, [refresh]);
@@ -85,32 +55,10 @@ function AccountContent() {
           : { email: f.get("email"), password: f.get("password") };
       const s = await api<Session>(path, "POST", payload);
       setCsrf(s.csrf);
-      await refresh();
-      setMessage("Acceso correcto. Ya puedes consultar y enviar solicitudes.");
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    setMessage("");
-    const f = new FormData(e.currentTarget);
-    try {
-      await api("public/appointments/", "POST", {
-        service_id: Number(service),
-        preferred_site: f.get("site") ? Number(f.get("site")) : null,
-        preferred_day: f.get("day") || null,
-        reason: f.get("reason"),
-        availability: f.get("availability"),
-        client_key: crypto.randomUUID(),
-      });
+      invalidatePortalSession();
       await refresh();
       setMessage(
-        "Solicitud enviada. Revisa su estado aquí; todavía no hay una cita confirmada.",
+        "Acceso correcto. Tu cuenta no genera una cita; revisa los servicios disponibles.",
       );
     } catch (err) {
       setError((err as Error).message);
@@ -129,7 +77,7 @@ function AccountContent() {
       </p>
       {error && (
         <p role="alert" className="portal-alert error">
-          {error}
+          {friendlyError(error)}
         </p>
       )}
       {message && (
@@ -225,9 +173,9 @@ function AccountContent() {
           <aside className="portal-box">
             <h2>Lo que podrás hacer</h2>
             <p>
-              Seleccionar un servicio, enviar tu solicitud y consultar si fue
-              confirmada. La cita se confirma cuando aceptas la propuesta desde
-              tu cuenta o por teléfono.
+              Seleccionar uno o varios servicios, enviar tus solicitudes y
+              consultar si fue confirmada. La cita se confirma cuando aceptas la
+              propuesta desde tu cuenta o por teléfono.
             </p>
             <p>
               En este formulario sólo pedimos datos de contacto. No escribas
@@ -236,112 +184,19 @@ function AccountContent() {
           </aside>
         </div>
       ) : (
-        <>
-          <div className="portal-account-grid">
-            <section className="portal-box">
-              <h2>Solicitar atención</h2>
-              <p>Hola, {session.name}. Elige el servicio que necesitas.</p>
-              <form onSubmit={submit}>
-                <label htmlFor="service-select">Servicio</label>
-                <select
-                  id="service-select"
-                  value={service}
-                  onChange={(e) => setService(e.target.value)}
-                >
-                  {catalogue.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.school_name} · {s.name}
-                      {!s.request_enabled ? " · aún no recibe solicitudes" : ""}
-                    </option>
-                  ))}
-                </select>
-                <label htmlFor="site-select">Sede preferida</label>
-                <select id="site-select" name="site">
-                  <option value="">Cualquiera</option>
-                  {catalogue
-                    .find((s) => s.id === Number(service))
-                    ?.sites.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                </select>
-                <label htmlFor="preferred-day">Día preferido (opcional)</label>
-                <input
-                  id="preferred-day"
-                  type="date"
-                  name="day"
-                  min={new Date(
-                    Date.now() - new Date().getTimezoneOffset() * 60000,
-                  )
-                    .toISOString()
-                    .slice(0, 10)}
-                />
-                <label>
-                  Motivo general (sin historia clínica)
-                  <textarea name="reason" maxLength={500} required />
-                </label>
-                <label>
-                  Disponibilidad preferida
-                  <textarea name="availability" maxLength={500} required />
-                </label>
-                <p>
-                  La preferencia no garantiza disponibilidad. Crear tu cuenta no
-                  genera una cita.
-                </p>
-                <button
-                  className="portal-button"
-                  disabled={busy || !available.includes(service)}
-                >
-                  Enviar solicitud
-                </button>
-                {!available.includes(service) && (
-                  <p role="status">
-                    Este servicio aún no recibe solicitudes. Puedes seguir
-                    explorando las seis áreas.
-                  </p>
-                )}
-              </form>
-            </section>
-            <aside className="portal-box">
-              <h2>Datos de la cuenta</h2>
-              <p>
-                <strong>{session.name}</strong>
-                <br />
-                {session.email}
-              </p>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await api("session/", "DELETE");
-                    await refresh();
-                  } catch (err) {
-                    setError((err as Error).message);
-                  }
-                }}
-              >
-                Cerrar sesión
-              </button>
-            </aside>
-          </div>
-          <section style={{ marginTop: 42 }}>
-            <h2>Mis solicitudes</h2>
-            {items.length === 0 ? (
-              <p>Aún no has enviado solicitudes.</p>
-            ) : (
-              <div className="portal-request-list">
-                {items.map((row) => (
-                  <AppointmentCard
-                    key={row.id + ":" + row.etag}
-                    row={row}
-                    refresh={refresh}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        </>
+        <PatientDashboard
+          session={session}
+          initial={initial}
+          onExpired={refresh}
+          onLogout={async () => {
+            await api("session/", "DELETE");
+            invalidatePortalSession();
+            setSession(undefined);
+            setMessage("");
+            setError("");
+            await refresh();
+          }}
+        />
       )}
     </main>
   );

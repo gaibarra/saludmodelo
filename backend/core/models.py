@@ -47,6 +47,7 @@ class Campus(models.Model):
     institution=models.ForeignKey(Institution,on_delete=models.PROTECT)
     name=models.CharField(max_length=120)
 class Site(models.Model):
+    archived_at=models.DateTimeField(null=True,blank=True)
     campus=models.ForeignKey(Campus,on_delete=models.PROTECT)
     name=models.CharField(max_length=120)
     timezone=models.CharField(max_length=60,default='America/Merida')

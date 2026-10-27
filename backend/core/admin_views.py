@@ -28,7 +28,7 @@ class SetupView(APIView):
     def get(self, request):
         institutions = Institution.objects.filter(pk__in=managed_institutions(request.user))
         campuses = Campus.objects.filter(institution__in=institutions)
-        sites = Site.objects.filter(campus__in=campuses)
+        sites = Site.objects.filter(archived_at__isnull=True,campus__in=campuses)
         services = managed_services(request.user).select_related('site__campus')
         members = InstitutionMember.objects.filter(institution__in=institutions, user__is_active=True).select_related('user')
         return Response({'institutions': list(institutions.values('id', 'name')), 'campuses': list(campuses.values('id', 'name', 'institution')), 'sites': list(sites.values('id', 'name', 'campus', 'timezone')), 'services': ServiceAdminSerializer(services, many=True).data, 'users': [{'id': m.user_id, 'username': m.user.username, 'name': person_name(m.user), 'institution': m.institution_id} for m in members], 'questionnaire_services': ServiceAdminSerializer(questionnaire_services(request.user).select_related('site__campus'), many=True).data})
@@ -61,7 +61,7 @@ class ServiceAdminView(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     @transaction.atomic
     def create(self, request):
         data = validated(ServiceInput, request)
-        site = get_object_or_404(Site, pk=data['site'], campus__institution_id__in=managed_institutions(request.user))
+        site = get_object_or_404(Site,archived_at__isnull=True, pk=data['site'], campus__institution_id__in=managed_institutions(request.user))
         if School.objects.filter(institution=site.campus.institution).exists():raise ValidationError('Registre el servicio desde la administración de su escuela.')
         service = Service.objects.create(site=site, name=data['name'], kind=data['kind'])
         record(request.user, site.campus.institution_id, 'service.created', service.pk, 'Alta pendiente de confirmación', service)

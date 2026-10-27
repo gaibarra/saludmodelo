@@ -99,7 +99,7 @@ class PublicServices(APIView):
             issue=readiness(service)
             real.append({'id':service.pk,'name':service.name,'school':service.school_id,'school_name':service.school.name,'area':service_area(service),
                          'request_enabled':settings.PATIENT_PORTAL_ENABLED and not issue,'availability_note':issue,
-                         'sites':list(Site.objects.filter(agendaresource__services=service,agendaresource__active=True).distinct().values('id','name','timezone'))})
+                         'sites':list(Site.objects.filter(archived_at__isnull=True,agendaresource__services=service,agendaresource__active=True).distinct().values('id','name','timezone'))})
         return Response({'services':[{'slug':slug,'name':name,'summary':summary,'request_enabled':slug in available} for slug,name,summary in PUBLIC_SERVICES],'real_services':real,'appointments_enabled':settings.PATIENT_PORTAL_ENABLED,'published_services':[public_item(row) for row in published_services()]})
 
 

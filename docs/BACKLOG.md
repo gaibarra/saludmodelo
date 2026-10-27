@@ -173,3 +173,19 @@ Implementado modal «Corregir nombre» para autoridades elegibles/cuenta propia 
 - **0.42.0 publicada con autorización expresa:** migración 0050 y backend/frontend activos, verificación HTTPS en ambas escuelas aprobada; resuelto pendiente de publicación. Se mantienen pendientes la clasificación por Dirección y completar contacto confirmado de alumnos antiguos. Worker y 21 contenedores protegidos conservados; sin cuentas de prueba en producción.
 
 - Guías independientes de captura 0.42.0 entregadas en Word/Markdown para Salud y Odontología. Pendiente de cada Dirección: asignar personas y fechas en su hoja de control A1–A11, comprobar captura real por servicio y registrar incidencias. La elaboración del documento no acredita que esos datos ya se hayan capturado.
+
+- **27/10/2026, sedes reales capturadas:** las cuatro sedes solicitadas están disponibles para ambas escuelas; La Casita y servicios conservados. Verificación HTTPS aprobada, sin cambios de permisos.
+- **0.42.1 preparada:** pendiente autorización específica para publicar sólo backend, migración 0051 y archivar Sede de demostración (1), conservando su historial. 68 pruebas y recuperación privada aprobadas; frontend/worker conservados. Ver `docs/SEDES_REALES_0_42_1.md`.
+- **Captura pendiente:** Dirección debe confirmar sede real de los servicios aún en «Ubicación por confirmar con el servicio», registrar recursos y responsables de su escuela. No se trasladaron automáticamente servicios a las nuevas sedes. ODO-OBJ-11/12 continúan abiertos.
+
+- **0.42.1 publicada y retiro aplicado — 27/10/2026:** resuelto pendiente de autorización/publicación y archivo de la sede DEMO. Cuatro sedes nuevas y La Casita verificadas por HTTPS en ambas escuelas; historial conservado. Sólo backend reemplazado, migración 0051 aplicada y 22 contenedores protegidos intactos. Continúa pendiente confirmar ubicaciones de servicios y configurar recursos/responsables reales.
+
+- **27/10/2026, nombre institucional corregido:** Universidad Modelo sustituye el rótulo de entorno de demostración; selector académico verificado por HTTPS. Respaldo/auditoría conservados, sin despliegue ni cambios de registros académicos.
+
+- **Plantilla Excel de arranque de Salud entregada (27/10/2026):** Dirección completa y valida primero Personas, Servicios, Responsables y Recursos; después datos académicos y caja si aplica. La captura en aplicación queda pendiente de recibir y revisar información real; el archivo no importa ni asigna permisos automáticamente. Ruta: entregables/salud/Captura_Arranque_Escuela_de_Salud.xlsx.
+
+- **Excel de Salud prellenado (27/10/2026):** 55 cuentas activas incluidas en Personas. Dirección debe confirmar clasificación, completar el correo faltante y los móviles (ninguno registrado al corte). Los datos no se modificaron en la aplicación; utilizar la copia `Captura_Arranque_Escuela_de_Salud_Prellenado.xlsx` para revisión.
+
+- **Plantilla guiada de Salud entregada:** ayudas por campo y listas ampliadas con las opciones conocidas; usuario de responsable derivado de la persona seleccionada. Completar Ciclos antes de seleccionarlos y Evaluación antes de los códigos en Niveles. Continúan pendientes clasificación/contacto y validación de responsables por Dirección.
+
+- **Regla de cuentas de alumnos (27/10/2026): usuario = matrícula**, tanto Alumno como Alumno y colaborador. Incorporada en plantilla guiada con señalamiento de diferencias. Pendiente trasladar la regla a validaciones/formularios de la aplicación y definir regularización de cuentas preexistentes discrepantes, conservando identidad e historial. Ninguna cuenta modificada automáticamente.

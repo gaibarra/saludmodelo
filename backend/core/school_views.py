@@ -46,7 +46,7 @@ class SchoolManagement(AcademicView):
         school=get_object_or_404(manageable(request.user),pk=pk)
         return Response({**item(school,request.user),'users':[{'id':m.user_id,'name':person_name(m.user)} for m in SchoolMember.objects.filter(school=school,user__is_active=True,user__patient_profile__isnull=True).select_related('user').order_by('user__last_name','user__first_name','user_id')],
             'services':list(Service.objects.filter(school=school,archived_at__isnull=True).values('id','name','site_id','confirmed','etag')),
-            'sites':list(Site.objects.filter(campus__institution_id=school.institution_id).values('id','name'))})
+            'sites':list(Site.objects.filter(archived_at__isnull=True,campus__institution_id=school.institution_id).values('id','name'))})
 
 from .school_account_profile import ProfileInput, apply_profile
 
@@ -78,7 +78,7 @@ class SchoolServiceCreate(AcademicView):
     @transaction.atomic
     def post(self,request,pk):
         school=get_object_or_404(manageable(request.user),pk=pk);v=data(ServiceInput,request)
-        site=get_object_or_404(Site,pk=v.pop('site'),campus__institution_id=school.institution_id)
+        site=get_object_or_404(Site,archived_at__isnull=True,pk=v.pop('site'),campus__institution_id=school.institution_id)
         service=Service.objects.create(school=school,site=site,**v)
         record(request.user,school.institution_id,'school.service.created',service.pk,'Alta pendiente de confirmación',service)
         return Response({'id':service.pk},status=201)

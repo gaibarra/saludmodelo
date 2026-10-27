@@ -47,7 +47,7 @@ def service_rows(user):
     return Service.objects.filter(pk__in=[s.pk for s in candidates if s.school_id in schools or can_operate(user,s)])
 
 def usable_resources(service):
-    return service.agenda_resources.filter(active=True,school_id=service.school_id).filter(
+    return service.agenda_resources.filter(active=True,site__archived_at__isnull=True,school_id=service.school_id).filter(
         Q(professional__isnull=True)|Q(professional__is_active=True,professional__schoolmember__school_id=service.school_id)).distinct()
 
 def readiness(service):
@@ -155,7 +155,7 @@ class PatientRequests(APIView):
         service=Service.objects.select_for_update().get(pk=service.pk)
         issue=readiness(service)
         if issue:raise ValidationError(issue)
-        if v.get('preferred_site') and not service.agenda_resources.filter(active=True,site_id=v['preferred_site']).exists():raise ValidationError('Sede no disponible en este servicio.')
+        if v.get('preferred_site') and not usable_resources(service).filter(site_id=v['preferred_site']).exists():raise ValidationError('Sede no disponible en este servicio.')
         if AppointmentRequest.objects.filter(patient=profile,service=service,status__in=OPEN).exists():raise ValidationError('Ya tiene una solicitud abierta para este servicio.')
         row=AppointmentRequest.objects.create(patient=profile,service_slug=service.public_slug or str(service.pk),client_key=v['client_key'],**values)
         event(row,request.user,'requested',message='Solicitud recibida; aún no hay cita confirmada.')
@@ -314,7 +314,7 @@ class AgendaConfiguration(APIView):
         services=Service.objects.filter(school=school,archived_at__isnull=True).order_by('name','id')
         return private({'school':school.name,'services':[{'id':s.pk,'name':s.name,'hours':s.agenda_hold_hours,'coverage_issue':readiness(s)} for s in services],
             'resources':[resource_item(r) for r in AgendaResource.objects.filter(school=school).order_by('name','id')],
-            'sites':list(Site.objects.filter(campus__institution_id=school.institution_id).values('id','name','timezone')),
+            'sites':list(Site.objects.filter(archived_at__isnull=True,campus__institution_id=school.institution_id).values('id','name','timezone')),
             'people':[{'id':m.user_id,'name':person_name(m.user)} for m in SchoolMember.objects.filter(school=school,user__is_active=True,user__patient_profile__isnull=True).select_related('user').order_by('user__last_name','user__first_name','user_id')]})
     @extend_schema(request=ConfigurationInput,responses=OpenApiTypes.OBJECT)
     @transaction.atomic
@@ -328,7 +328,7 @@ class AgendaConfiguration(APIView):
             record(request.user,school.institution_id,'agenda.hours',service.pk,f"Reserva temporal: {v['hours']} horas",service)
             return private({'id':service.pk})
         if not all(k in v for k in ['name','kind','site','services']):raise ValidationError('Indique nombre, tipo, sede y servicios.')
-        site=get_object_or_404(Site,pk=v['site'],campus__institution_id=school.institution_id)
+        site=get_object_or_404(Site,archived_at__isnull=True,pk=v['site'],campus__institution_id=school.institution_id)
         services=list(Service.objects.filter(pk__in=set(v['services']),school=school,archived_at__isnull=True))
         if len(services)!=len(set(v['services'])):raise ValidationError('Servicios ajenos o archivados.')
         professional=v.get('professional')

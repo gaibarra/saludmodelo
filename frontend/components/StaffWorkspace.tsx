@@ -1,7 +1,8 @@
 "use client";
 import InstitutionalLogo from "./InstitutionalLogo";
 import "../app/personal/personal.css";
-import StaffDashboard from "./StaffDashboard";
+import type { WorkspaceContext } from "./StudentAccessBoundary";
+import StaffHome, { StaffPlanNavigation } from "./StaffHome";
 import { useEffect, useState, FormEvent } from "react";
 import Link from "next/link";
 import MFA, { Session } from "./MFA";
@@ -74,7 +75,11 @@ const helpLabels: Record<string, string> = {
   applicability: "Cuándo aplica",
   escalation: "Consultar al responsable",
 };
-export default function StaffWorkspace({ planning = false }: { planning?: boolean }) {
+export default function StaffWorkspace({
+  planning = false,
+}: {
+  planning?: boolean;
+}) {
   const [mfa, setMfa] = useState<Session>();
   const [user, setUser] = useState("");
   const [ready, setReady] = useState(false);
@@ -88,6 +93,22 @@ export default function StaffWorkspace({ planning = false }: { planning?: boolea
   const [tasks, setTasks] = useState<
     { id: number; title: string; due: string; state: string }[]
   >([]);
+  const [hasStudent, setHasStudent] = useState(false);
+  async function enter(username: string) {
+    const context = await api<WorkspaceContext>("academic/workspace/");
+    setHasStudent(!!context.student);
+    if (
+      context.student &&
+      (!context.can_work ||
+        new URLSearchParams(window.location.search).get("espacio") !==
+          "personal")
+    ) {
+      window.location.assign("/alumno");
+      return;
+    }
+    setUser(username);
+    if (planning) await refresh();
+  }
   async function refresh() {
     const [s, d, t] = await Promise.all([
       listApi<Service>("services/"),
@@ -108,8 +129,7 @@ export default function StaffWorkspace({ planning = false }: { planning?: boolea
         setPasswordOnlyPilot(!!s.password_only_pilot);
         if (s.username && !s.authenticated) setMfa(s);
         if (s.authenticated) {
-          setUser(s.username);
-          if (planning) return refresh();
+          return enter(s.username);
         }
       })
       .catch((e) => setError(e.message))
@@ -135,8 +155,7 @@ export default function StaffWorkspace({ planning = false }: { planning?: boolea
         setMfa(s);
         return;
       }
-      setUser(s.username);
-      if (planning) await refresh();
+      await enter(s.username);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -144,11 +163,21 @@ export default function StaffWorkspace({ planning = false }: { planning?: boolea
   return (
     <div className="staff-space">
       <header className="staff-header">
-        <Link href="/" className="staff-brand" aria-label="Salud y Odontología · Universidad Modelo">
+        <Link
+          href="/"
+          className="staff-brand"
+          aria-label="Salud y Odontología · Universidad Modelo"
+        >
           <InstitutionalLogo />
-          <span><strong>Salud y Odontología</strong><small>UNIVERSIDAD MODELO</small></span>
+          <span>
+            <strong>Salud y Odontología</strong>
+            <small>UNIVERSIDAD MODELO</small>
+          </span>
         </Link>
-        <Link href="/" className="staff-return">← Portal de servicios</Link>
+        <Link href="/" className="staff-return">
+          ← Portal de servicios
+        </Link>
+        {user && hasStudent && <Link href="/alumno">Mi espacio de alumno</Link>}
         {user && <Link href="/seguridad">Cambiar contraseña</Link>}
         {user && (
           <button
@@ -162,176 +191,204 @@ export default function StaffWorkspace({ planning = false }: { planning?: boolea
         )}
       </header>
       <main className={user ? "staff-workspace" : "staff-access"}>
-        {!user && <aside className="staff-welcome">
-          <span className="staff-eyebrow">ESPACIO DEL PERSONAL</span>
-          <h1>Tu trabajo, conectado con la formación.</h1>
-          <p>Organiza las actividades de tu servicio y acompaña las prácticas de los alumnos desde un mismo lugar.</p>
-          <div className="staff-schools" aria-label="Escuelas independientes">
-            <div><span aria-hidden>✳</span><strong>Escuela de Salud</strong><small>Dirección y administración propias</small></div>
-            <div><span aria-hidden>✦</span><strong>Escuela de Odontología</strong><small>Dirección y administración propias</small></div>
-          </div>
-          <p className="staff-scope">Tu cuenta determina los servicios y la información que puedes consultar o administrar.</p>
-          <ul className="staff-features"><li>Prácticas y seguimiento de alumnos</li><li>Evaluación por competencias</li><li>Informes y cierre del ciclo académico</li></ul>
-        </aside>}
-        <div className={user ? "staff-content" : "staff-access-card"}>
-        {!user && !passwordOnlyDemo && !passwordOnlyPilot && <div className="staff-progress" aria-label="Etapas de acceso"><span className={!mfa ? "current" : "done"}>1 · Tu cuenta</span><span aria-hidden>—</span><span className={mfa ? "current" : ""}>2 · Verificación</span></div>}
-        {passwordOnlyPilot && <p className="staff-demo-access" role="status">Acceso del personal con usuario y contraseña habilitado para este piloto.</p>}
-        {passwordOnlyDemo && !passwordOnlyPilot && <p className="staff-demo-access" role="status">Demostración y pruebas · Acceso con usuario y contraseña. El autenticador se reactivará antes de trabajar con información real.</p>}
-        {user && planning && (
-          <nav
-            className="panel flex flex-wrap gap-6"
-            aria-label="Navegación principal"
-          >
-            <Link href="/personal">Mi trabajo</Link>
-            <Link href="/administracion">Administración y cuestionarios</Link>
-            <Link href="/consultas">Consultas</Link>
-            <Link href="/cumplimiento">Cumplimiento</Link>
-            <Link href="/seguimiento">Seguimiento</Link>
-            <Link href="/reportes">Informes semanales</Link>
-            <Link href="/decisiones">Decisiones</Link>
-            <Link href="/capacidad">Capacidad y ausencias</Link>
-            <Link href="/solicitudes-servicio">Atención y agenda</Link>
-            <Link href="/escuelas">Escuelas</Link>
-            <Link href="/academico">Prácticas académicas</Link>
-            <Link href="/seguridad">Seguridad de la cuenta</Link>
-          </nav>
-        )}
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
-        {!ready ? (
-          <p>Comprobando acceso…</p>
-        ) : mfa ? (
-          <>
-            <MFA session={mfa} onComplete={() => window.location.reload()} />
-            <p className="staff-account-help">¿Esta no es tu cuenta? Cierra sesión e ingresa con tu correo institucional.</p>
-          </>
-        ) : !user ? (
-          <section className="panel staff-login">
-            <h2>Acceso del personal</h2>
+        {!user && (
+          <aside className="staff-welcome">
+            <span className="staff-eyebrow">ALUMNOS Y COLABORADORES</span>
+            <h1>Tu trabajo, conectado con la formación.</h1>
             <p>
-              Ingresa con tu cuenta institucional para continuar a tu espacio de trabajo.
+              Organiza las actividades de tu servicio y acompaña las prácticas
+              de los alumnos desde un mismo lugar.
             </p>
-            <form onSubmit={access}>
-              <label htmlFor="username">Usuario</label>
-              <input
-                id="username"
-                name="username"
-                autoComplete="username"
-                placeholder="tu.correo@modelo.edu.mx"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-              />
-              <label htmlFor="password">Contraseña</label>
-              <input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-              />
-              <button>Ingresar</button>
-            </form>
-            <p className="staff-account-help">Usa el correo institucional como usuario si tu cuenta fue registrada con él.</p>
-          </section>
-        ) : !planning ? (
-          <StaffDashboard username={user} />
-        ) : (
-          <>
-            <section className="panel">
-              <span className="badge">Gestión del plan</span>
-              <h2 className="mt-4">Mi trabajo de hoy</h2>
-              <div className="flex flex-wrap gap-12">
-                <div>
-                  <p>Respuestas validadas</p>
-                  <p className="metric">{dash?.validated.label}</p>
-                  <small>
-                    Preguntas del alcance confirmado dentro de sus servicios
-                    autorizados.
-                  </small>
-                </div>
-                <div>
-                  <p>Pendientes abiertos</p>
-                  <p className="metric">{dash?.tasks_pending ?? "—"}</p>
-                </div>
+            <div className="staff-schools" aria-label="Escuelas independientes">
+              <div>
+                <span aria-hidden>✳</span>
+                <strong>Escuela de Salud</strong>
+                <small>Dirección y administración propias</small>
               </div>
-              <small>
-                Actualizado:{" "}
-                {dash && new Date(dash.updated_at).toLocaleString("es-MX")}
-              </small>
-              <details>
-                <summary>Alcance asistencial</summary>
-                <p>{dash?.clinical_scope}</p>
-                <p>La aceptación del gestor se registra por separado.</p>
-              </details>
-            </section>
-            <div className="grid">
-              <aside className="panel">
-                <h2>Mis servicios</h2>
-                {services.length === 0 ? (
-                  <p>
-                    No tiene asignaciones vigentes. Solicite a Dirección la
-                    confirmación de su servicio y periodo.
-                  </p>
-                ) : (
-                  services.map((s) => (
-                    <button
-                      key={s.id}
-                      onClick={() => setService(s.id)}
-                      aria-pressed={service === s.id}
-                    >
-                      {s.name}
-                      <br />
-                      {s.site_name}
-                    </button>
-                  ))
-                )}
-                <h3 className="mt-6">Pendientes</h3>
-                {tasks.length === 0 ? (
-                  <p>No hay pendientes registrados.</p>
-                ) : (
-                  tasks.map((t) => (
-                    <p key={t.id}>
-                      {t.title}
-                      <small>
-                        {t.due} · {stateLabels[t.state] ?? t.state}
-                      </small>
-                    </p>
-                  ))
-                )}
-              </aside>
-              <section>
-                {!service ? (
-                  <div className="panel">
-                    <h2>Seleccione un servicio</h2>
-                    <p>
-                      Encontrará sus preguntas, ayudas, respuestas e historial.
-                    </p>
-                  </div>
-                ) : answers.length === 0 ? (
-                  <div className="panel">
-                    <h2>El cuestionario está en preparación</h2>
-                    <p>
-                      Las preguntas se habilitarán cuando su alcance y sus
-                      fichas de ayuda estén revisados. No hay respuestas
-                      precargadas.
-                    </p>
-                  </div>
-                ) : (
-                  answers.map((a) => (
-                    <Question key={a.id} initial={a} onSaved={refresh} />
-                  ))
-                )}
-              </section>
+              <div>
+                <span aria-hidden>✦</span>
+                <strong>Escuela de Odontología</strong>
+                <small>Dirección y administración propias</small>
+              </div>
             </div>
-          </>
+            <p className="staff-scope">
+              Tu cuenta determina los servicios y la información que puedes
+              consultar o administrar.
+            </p>
+            <ul className="staff-features">
+              <li>Prácticas y seguimiento de alumnos</li>
+              <li>Evaluación por competencias</li>
+              <li>Informes y cierre del ciclo académico</li>
+            </ul>
+          </aside>
         )}
+        <div className={user ? "staff-content" : "staff-access-card"}>
+          {!user && !passwordOnlyDemo && !passwordOnlyPilot && (
+            <div className="staff-progress" aria-label="Etapas de acceso">
+              <span className={!mfa ? "current" : "done"}>1 · Tu cuenta</span>
+              <span aria-hidden>—</span>
+              <span className={mfa ? "current" : ""}>2 · Verificación</span>
+            </div>
+          )}
+          {!user && passwordOnlyPilot && (
+            <p className="staff-demo-access" role="status">
+              Ingresa con tu usuario y contraseña.
+            </p>
+          )}
+          {!user && passwordOnlyDemo && !passwordOnlyPilot && (
+            <p className="staff-demo-access" role="status">
+              Demostración y pruebas · Acceso con usuario y contraseña. El
+              autenticador se reactivará antes de trabajar con información real.
+            </p>
+          )}
+          {user && planning && <StaffPlanNavigation />}
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          {!ready ? (
+            <p>Comprobando acceso…</p>
+          ) : mfa ? (
+            <>
+              <MFA session={mfa} onComplete={() => window.location.reload()} />
+              <p className="staff-account-help">
+                ¿Esta no es tu cuenta? Cierra sesión e ingresa con tu correo
+                institucional.
+              </p>
+            </>
+          ) : !user ? (
+            <section className="panel staff-login">
+              <h2>Acceso de alumnos y colaboradores</h2>
+              <p>
+                Ingresa con tu cuenta institucional para continuar a tu espacio
+                de trabajo.
+              </p>
+              <form onSubmit={access}>
+                <label htmlFor="username">Usuario</label>
+                <input
+                  id="username"
+                  name="username"
+                  autoComplete="username"
+                  placeholder="Matrícula o usuario asignado"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                />
+                <label htmlFor="password">Contraseña</label>
+                <input
+                  id="password"
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                />
+                <button>Ingresar</button>
+              </form>
+              <p className="staff-account-help">
+                Alumnos: ingresa con tu matrícula. Colaboradores: usa el usuario
+                asignado.
+              </p>
+            </section>
+          ) : !planning ? (
+            <StaffHome username={user} />
+          ) : (
+            <>
+              <section className="panel">
+                <span className="badge">Gestión del plan</span>
+                <h2 className="mt-4">Mi trabajo de hoy</h2>
+                <div className="flex flex-wrap gap-12">
+                  <div>
+                    <p>Respuestas validadas</p>
+                    <p className="metric">{dash?.validated.label}</p>
+                    <small>
+                      Preguntas del alcance confirmado dentro de sus servicios
+                      autorizados.
+                    </small>
+                  </div>
+                  <div>
+                    <p>Pendientes abiertos</p>
+                    <p className="metric">{dash?.tasks_pending ?? "—"}</p>
+                  </div>
+                </div>
+                <small>
+                  Actualizado:{" "}
+                  {dash && new Date(dash.updated_at).toLocaleString("es-MX")}
+                </small>
+                <details>
+                  <summary>Alcance asistencial</summary>
+                  <p>{dash?.clinical_scope}</p>
+                  <p>La aceptación del gestor se registra por separado.</p>
+                </details>
+              </section>
+              <div className="grid">
+                <aside className="panel">
+                  <h2>Mis servicios</h2>
+                  {services.length === 0 ? (
+                    <p>
+                      No tiene asignaciones vigentes. Solicite a Dirección la
+                      confirmación de su servicio y periodo.
+                    </p>
+                  ) : (
+                    services.map((s) => (
+                      <button
+                        key={s.id}
+                        onClick={() => setService(s.id)}
+                        aria-pressed={service === s.id}
+                      >
+                        {s.name}
+                        <br />
+                        {s.site_name}
+                      </button>
+                    ))
+                  )}
+                  <h3 className="mt-6">Pendientes</h3>
+                  {tasks.length === 0 ? (
+                    <p>No hay pendientes registrados.</p>
+                  ) : (
+                    tasks.map((t) => (
+                      <p key={t.id}>
+                        {t.title}
+                        <small>
+                          {t.due} · {stateLabels[t.state] ?? t.state}
+                        </small>
+                      </p>
+                    ))
+                  )}
+                </aside>
+                <section>
+                  {!service ? (
+                    <div className="panel">
+                      <h2>Seleccione un servicio</h2>
+                      <p>
+                        Encontrará sus preguntas, ayudas, respuestas e
+                        historial.
+                      </p>
+                    </div>
+                  ) : answers.length === 0 ? (
+                    <div className="panel">
+                      <h2>El cuestionario está en preparación</h2>
+                      <p>
+                        Las preguntas se habilitarán cuando su alcance y sus
+                        fichas de ayuda estén revisados. No hay respuestas
+                        precargadas.
+                      </p>
+                    </div>
+                  ) : (
+                    answers.map((a) => (
+                      <Question key={a.id} initial={a} onSaved={refresh} />
+                    ))
+                  )}
+                </section>
+              </div>
+            </>
+          )}
         </div>
       </main>
-      <footer className="staff-footer"><span>Escuelas de Salud y Odontología · Universidad Modelo</span><Link href="/">Servicios para pacientes y público</Link></footer>
+      <footer className="staff-footer">
+        <span>Escuelas de Salud y Odontología · Universidad Modelo</span>
+        <Link href="/">Servicios para pacientes y público</Link>
+      </footer>
     </div>
   );
 }

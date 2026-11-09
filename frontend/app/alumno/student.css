@@ -1,0 +1,133 @@
+.student-space {
+  max-width: 1160px;
+  margin: auto;
+  padding: 28px 24px;
+  color: #163849;
+}
+.student-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  align-items: start;
+}
+.student-heading h1 {
+  font-size: 2rem;
+  margin: 8px 0;
+}
+.student-eyebrow {
+  color: #8ae0d8;
+  font-weight: 700;
+}
+.student-account-actions {
+  display: grid;
+  gap: 12px;
+}
+.student-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 26px 0;
+}
+.student-nav button {
+  background: white;
+  color: #09264b;
+  border: 1px solid #b5cbd6;
+}
+.student-nav button[aria-current="page"] {
+  background: #09264b;
+  color: white;
+}
+.student-space button:focus-visible,
+.student-space a:focus-visible,
+.student-space summary:focus-visible {
+  outline: 3px solid #0085a0;
+  outline-offset: 3px;
+}
+.student-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 18px;
+}
+.student-space .panel {
+  padding: 22px;
+  border: 1px solid #d6e3e8;
+  border-radius: 14px;
+  background: white;
+  margin: 16px 0;
+}
+.student-space form fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.student-space label {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0;
+}
+.student-space input,
+.student-space select,
+.student-space textarea {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.student-space summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.student-space dd {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+.student-space dt {
+  font-weight: 600;
+}
+.student-space .student-pages {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin: 20px 0;
+}
+.student-feedback {
+  padding: 14px;
+  background: #fff3d6;
+}
+.student-footer {
+  margin-top: 40px;
+  border-top: 1px solid #d6e3e8;
+  padding-top: 20px;
+}
+.student-space [hidden] {
+  display: none !important;
+}
+.student-space h2:focus {
+  outline: none;
+}
+.student-space progress {
+  width: 100%;
+}
+@media (max-width: 600px) {
+  .student-space {
+    padding: 20px 16px;
+  }
+  .student-heading {
+    display: block;
+  }
+  .student-account-actions {
+    margin-top: 16px;
+  }
+  .student-nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .student-nav button {
+    min-height: 48px;
+  }
+  .student-space .academic-two {
+    grid-template-columns: 1fr;
+  }
+  .student-space .panel {
+    padding: 16px;
+  }
+}

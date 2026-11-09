@@ -53,6 +53,42 @@ class AdministrationTests(TestCase):
         result=self.post(f'questionnaires/{instance.pk}/review/',{'version':result['etag'],'decision':'approved','rationale':'Complete, appropriate and sufficient'})
         return self.post(f'questionnaires/{instance.pk}/publish/',{'version':result['etag']})
 
+    def test_assignment_complete_details_and_history(self):
+        self.writer.last_name = 'Pérez López'
+        self.writer.first_name = 'Ana'
+        self.writer.save()
+        row = self.post('administration/assignments/', {
+            'service': self.service.pk, 'user': self.writer.pk, 'role': 'auditor',
+            'starts': str(self.start), 'ends': str(self.end), 'rationale': 'Alcance aprobado',
+        }, 201)
+        self.assertEqual(row['person_name'], 'Pérez López Ana')
+        self.assertEqual(row['details']['state'], 'Vigente')
+        self.assertEqual(row['details']['service_name'], self.service.name)
+        self.assertEqual(row['details']['institution_name'], self.institution.name)
+        self.assertEqual(row['details']['site_name'], self.site.name)
+        self.assertEqual(row['details']['approved_by'], self.director.username)
+        self.assertIsNotNone(row['details']['approved_at'])
+        self.assertEqual(row['details']['coverage_issue'], 'Falta escuela responsable')
+        revoked = self.post(f"administration/assignments/{row['id']}/revoke/", {'rationale': 'Fin de función'})
+        self.assertEqual(revoked['details']['state'], 'Revocado')
+        self.assertEqual(revoked['details']['revoked_by'], self.director.username)
+        self.assertEqual(revoked['revocation_reason'], 'Fin de función')
+        self.assertEqual(revoked['details']['approved_at'], row['details']['approved_at'])
+        self.client.force_authenticate(self.outsider)
+        self.assertEqual(self.client.get(f"/api/v1/administration/assignments/{row['id']}/").status_code, 404)
+
+    def test_assignment_legacy_dates_without_invented_approval(self):
+        from .admin_serializers import AssignmentSerializer
+        row = RoleAssignment.objects.get(user=self.writer, service=self.service)
+        row.starts = timezone.localdate() + timedelta(days=1)
+        row.ends = timezone.localdate() + timedelta(days=2)
+        details = AssignmentSerializer(row).data['details']
+        self.assertEqual(details['state'], 'Por iniciar')
+        self.assertIsNone(details['approved_at'])
+        row.starts = timezone.localdate() - timedelta(days=2)
+        row.ends = timezone.localdate() - timedelta(days=1)
+        self.assertEqual(AssignmentSerializer(row).data['details']['state'], 'Vencido')
+
     def test_authority_and_cross_institution_boundaries(self):
         data=self.client.get('/api/v1/administration/setup/').data
         self.assertEqual([i['id'] for i in data['institutions']],[self.institution.pk])

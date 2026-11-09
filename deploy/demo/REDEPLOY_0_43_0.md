@@ -1,6 +1,6 @@
 # Portal de usuarios de servicios 0.43.0
 
-Estado: paquete probado y preparado; publicación pendiente de autorización específica.
+Estado: publicado el 27/10/2026 con autorización expresa del usuario. Activación, respaldos, HTTPS y aislamiento verificados; 21 contenedores protegidos conservados.
 
 Paquete vigente: `runtime/releases/0.43.0-20261027T211641Z`.
 Producción al preparar: 0.42.1. El paquete preliminar de las 21:10 UTC está sustituido y bloqueado.

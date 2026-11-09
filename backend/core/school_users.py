@@ -76,6 +76,11 @@ class SchoolAccounts(AcademicView):
     def get(self,request,pk):
         school=get_object_or_404(manageable(request.user),pk=pk)
         qs=accounts(school)
+        students=AcademicStudent.objects.filter(school=school,user_id__in=qs.values('pk'))
+        programs=list(students.exclude(program='').order_by('program').values_list('program',flat=True).distinct())
+        program=request.query_params.get('program','')
+        if len(program)>200:raise ValidationError('Programa académico inválido.')
+        if program:qs=qs.filter(pk__in=students.filter(program=program).values('user_id'))
         query=request.query_params.get('q','').strip()
         if len(query)>150:raise ValidationError('La búsqueda admite hasta 150 caracteres.')
         state=request.query_params.get('state','all')
@@ -85,13 +90,21 @@ class SchoolAccounts(AcademicView):
         if kind!='all':qs=qs.filter(schoolmember__school=school,schoolmember__account_type=kind)
         if state!='all':qs=qs.filter(is_active=state=='active')
         if query:qs=qs.annotate(full_name=Concat('last_name',Value(' '),'first_name'), legacy_full_name=Concat('first_name',Value(' '),'last_name')).filter(Q(username__icontains=query)|Q(full_name__icontains=query)|Q(legacy_full_name__icontains=query)|Q(email__icontains=query))
-        return self.page(request,qs.order_by('last_name','first_name','id'),lambda u:item(u,school,request.user))
+        response=self.page(request,qs.order_by('last_name','first_name','id'),lambda u:item(u,school,request.user))
+        response.data['programs']=programs
+        return response
 
 class SchoolAccountDetail(AcademicView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self,request,pk,user):
         school=get_object_or_404(manageable(request.user),pk=pk)
-        return Response(item(get_object_or_404(accounts(school),pk=user),school,request.user))
+        target=get_object_or_404(accounts(school),pk=user)
+        result=item(target,school,request.user)
+        from .admin_serializers import AssignmentSerializer
+        assignments=RoleAssignment.objects.filter(user=target,service__school=school).select_related(
+            'user','approved_by','revoked_by','service__school','service__site__campus__institution').order_by('-starts','-id')
+        result['assignments']=AssignmentSerializer(assignments,many=True).data
+        return Response(result)
 
     def target(self,request,pk,user,values,name_only=False):
         school=get_object_or_404(manageable(request.user),pk=pk)

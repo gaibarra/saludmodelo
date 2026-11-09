@@ -206,6 +206,13 @@ class StaffRequests(APIView):
         if selected:
             if not selected.isdigit() or int(selected) not in [s.pk for s in services]:raise PermissionDenied('Servicio no autorizado.')
             rows=rows.filter(service_id=int(selected))
+        target=request.query_params.get('request')
+        if target:
+            from uuid import UUID
+            try:target=UUID(target)
+            except (ValueError,TypeError):raise ValidationError('Solicitud inválida.')
+            row=get_object_or_404(rows,public_id=target)
+            rows=rows.filter(pk=row.pk)
         expire_requests(rows.values('pk'))
         resources=AgendaResource.objects.filter(services__in=services,active=True).distinct().order_by('name','id')
         return private({'results':[item(r,True,request.user) for r in rows.order_by('-id')],

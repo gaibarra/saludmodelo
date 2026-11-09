@@ -10,6 +10,9 @@ def scopes(user,roles=READ):
     from .school_access import managed_schools
     today=timezone.localdate()
     assignments=RoleAssignment.objects.filter(user=user,role__in=roles,starts__lte=today,ends__gte=today,revoked_at__isnull=True)
+    assignments=assignments.filter(Q(substitutes__isnull=True)|Q(
+        substitutes__revoked_at__isnull=True,substitutes__user__is_active=True,
+        substitutes__starts__lte=today,substitutes__ends__gte=today))
     if SchoolMandate.objects.filter(user=user).exists():assignments=assignments.filter(service__school_id__in=managed_schools(user))
     predicate=Q(pk__in=assignments.values('service_id'))
     if 'director' in roles:predicate|=Q(school_id__in=managed_schools(user))

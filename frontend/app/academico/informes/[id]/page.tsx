@@ -38,13 +38,25 @@ export default function ReportPage() {
   const params = useParams<{ id: string }>();
   const [report, setReport] = useState<Report>();
   const [selected, setSelected] = useState("");
+  const [personalReport, setPersonalReport] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const reload = useCallback(async () => {
+    const personal =
+      new URLSearchParams(window.location.search).get("espacio") === "alumno";
+    setPersonalReport(personal);
     const s = await api<{ csrf: string }>("session/");
     setCsrf(s.csrf);
-    setReport(await api<Report>(`academic/reports/${params.id}/`));
+    const student = new URLSearchParams(window.location.search).get("student");
+    const r = await api<Report>(
+      `academic/reports/${params.id}/${student ? "?student=" + encodeURIComponent(student) : ""}`,
+    );
+    if (personal) {
+      r.can_close = false;
+      r.can_reopen = false;
+    }
+    setReport(r);
   }, [params.id]);
   useEffect(() => {
     reload().catch((e) => setError(errorText(e)));
@@ -98,7 +110,15 @@ export default function ReportPage() {
   return (
     <main className="academic-report">
       <div className="academic-print-controls">
-        <Link href="/academico/evaluaciones">← Competencias e informes</Link>
+        <Link
+          href={
+            personalReport
+              ? "/alumno?seccion=avance"
+              : "/academico/evaluaciones"
+          }
+        >
+          {personalReport ? "← Volver a mis informes" : "← Competencias e informes"}
+        </Link>
         {error && (
           <p role="alert" className="error">
             {error}
@@ -148,7 +168,10 @@ export default function ReportPage() {
           </div>
           <article className="academic-report-content">
             <div className="academic-report-heading">
-              <div className="institutional-report-brand"><InstitutionalLogo size="report"/><strong>{content.cycle.institution}</strong></div>
+              <div className="institutional-report-brand">
+                <InstitutionalLogo size="report" />
+                <strong>{content.cycle.institution}</strong>
+              </div>
               <h1>
                 {chosen || report.kind === "individual"
                   ? "Informe individual de prácticas"

@@ -14,7 +14,8 @@ const shortcuts = [
   { href: "/escuelas", name: "Escuelas", detail: "Consulta el avance y administra las escuelas autorizadas.", icon: "03" },
   { href: "/seguimiento", name: "Tareas y seguimiento", detail: "Actividades, responsables, fechas y avisos de tu servicio.", icon: "04" },
 ];
-export default function StaffDashboard({ username }: { username: string }) {
+type Module = {id:string;label:string;href:string;mode:string};
+export default function StaffDashboard({ username, modules }: { username: string; modules: Module[] }) {
   const [boards, setBoards] = useState<Board[]>([]);
   const [loading, setLoading] = useState(true), [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -35,20 +36,7 @@ export default function StaffDashboard({ username }: { username: string }) {
   return <div className="academic-home">
     <aside className="home-sidebar">
       <span className="home-eyebrow">MI ESPACIO</span>
-      <nav aria-label="Navegación principal">
-        <Link href="/personal" aria-current="page">Panel académico</Link>
-        <Link href="/academico">Alumnos y prácticas</Link>
-        <Link href="/academico/evaluaciones">Evaluación y cierre</Link>
-        <Link href="/escuelas">Mis escuelas</Link>
-        <Link href="/seguimiento">Tareas y avisos</Link>
-      </nav>
-      <div className="home-sidebar-bottom"><span className="home-eyebrow">GESTIÓN DEL SERVICIO</span>
-        <Link href="/personal/plan">Plan y cuestionarios</Link>
-        <Link href="/solicitudes-servicio">Atención y agenda</Link>
-        <Link href="/capacidad">Capacidad y ausencias</Link>
-        <Link href="/decisiones">Decisiones</Link>
-        <Link href="/seguridad">Seguridad de la cuenta</Link>
-      </div>
+      <nav aria-label="Navegación principal">{modules.map(m=><Link key={m.id} href={m.href.startsWith("/personal")?m.href+(m.href.includes("?")?"&":"?")+"espacio=personal":m.href}>{m.label}{m.mode==='read'?' · Consulta':''}</Link>)}</nav>
     </aside>
     <div className="home-body">
       <section className="home-heading"><div><span className="home-eyebrow">FORMACIÓN Y SERVICIOS · UNIVERSIDAD MODELO</span><h1>Panel académico</h1><p>El avance de tus escuelas, desde cada práctica hasta el cierre del ciclo.</p></div><span className="home-account">{username}</span></section>
@@ -68,7 +56,7 @@ export default function StaffDashboard({ username }: { username: string }) {
           {boards.length===0&&<div className="home-empty"><h3>Tu espacio de trabajo</h3><p>Tu cuenta no tiene acceso a resúmenes de Dirección. Puedes consultar tus participaciones y actividades desde los accesos de abajo; cada módulo mostrará únicamente tu alcance autorizado.</p></div>}
         </section>
       </>}
-      <section className="home-shortcuts"><div className="home-section-title"><h2>¿Qué necesitas hacer?</h2><p>Accede directamente al trabajo académico y operativo.</p></div><div className="home-shortcut-grid">{shortcuts.map(s=><Link href={s.href} key={s.href} aria-label={s.name}><span aria-hidden>{s.icon}</span><h3>{s.name}</h3><p>{s.detail}</p><b aria-hidden>↗</b></Link>)}</div></section>
+      <section className="home-shortcuts"><div className="home-section-title"><h2>¿Qué necesitas hacer?</h2><p>Accede directamente al trabajo académico y operativo.</p></div><div className="home-shortcut-grid">{shortcuts.filter(s=>modules.some(m=>m.href===s.href)).map(s=><Link href={s.href} key={s.href} aria-label={s.name}><span aria-hidden>{s.icon}</span><h3>{s.name}</h3><p>{s.detail}</p><b aria-hidden>↗</b></Link>)}</div></section>
       <InstitutionalDirectory compact />
       <section className="home-cycle-note"><span aria-hidden>↗</span><div><h2>Prepara el cierre desde el inicio del ciclo</h2><p>Registra alumnos y supervisores, valida las prácticas y completa las evaluaciones para reunir los informes de cada alumno y de la escuela.</p></div><Link href="/academico/evaluaciones">Revisar evaluación y cierre →</Link></section>
     </div>

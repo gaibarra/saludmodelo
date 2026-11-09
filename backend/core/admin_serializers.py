@@ -91,11 +91,43 @@ class ServiceAdminSerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'site', 'site_name', 'institution', 'kind', 'confirmed', 'etag']
 
 class AssignmentSerializer(serializers.ModelSerializer):
+    person_name = serializers.SerializerMethodField()
+    details = serializers.SerializerMethodField()
+
+    def get_person_name(self, assignment) -> str:
+        from .person_names import person_name
+        return person_name(assignment.user)
+
+    def get_details(self, assignment) -> dict:
+        from django.conf import settings
+        from django.utils import timezone
+        from .models import GovernanceEvent
+        from .person_names import person_name
+        from .agenda import readiness
+        service = assignment.service
+        today = timezone.localdate()
+        state = ('Revocado' if assignment.revoked_at else 'Por iniciar' if today < assignment.starts
+                 else 'Vencido' if today > assignment.ends else 'Vigente')
+        approval = GovernanceEvent.objects.filter(service=service, action='assignment.approved',
+            object_id=str(assignment.pk)).order_by('created_at', 'pk').first()
+        issue = readiness(service)
+        return {
+            'state': state, 'account_active': assignment.user.is_active,
+            'service_name': service.name, 'school': service.school_id,
+            'school_name': service.school.name if service.school_id else '',
+            'institution_name': service.site.campus.institution.name,
+            'site_name': service.site.name,
+            'approved_by': person_name(assignment.approved_by),
+            'approved_at': approval.created_at.isoformat() if approval else None,
+            'revoked_by': person_name(assignment.revoked_by) if assignment.revoked_by_id else None,
+            'coverage_issue': issue or ('' if settings.PATIENT_PORTAL_ENABLED else 'Recepción de solicitudes deshabilitada'),
+        }
+
     username = serializers.CharField(source='user.username')
     approved_by_name = serializers.CharField(source='approved_by.username')
     class Meta:
         model = RoleAssignment
-        fields = ['id', 'user', 'username', 'service', 'role', 'starts', 'ends', 'approved_by_name', 'rationale', 'revoked_at', 'revocation_reason', 'substitutes']
+        fields = ['id', 'user', 'username', 'service', 'role', 'starts', 'ends', 'approved_by_name', 'rationale', 'revoked_at', 'revocation_reason', 'substitutes', 'person_name', 'details']
 
 class HelpRevisionSerializer(serializers.ModelSerializer):
     author_name = serializers.CharField(source='author.username')

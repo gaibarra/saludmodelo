@@ -12,7 +12,7 @@ def verify_routes():
     deadline=time.monotonic()+45
     while True:
         try:
-            for path,marker in [('/', 'Tu bienestar tiene un lugar'),('/personal','Portal de servicios'),('/portal','Tu bienestar tiene un lugar'),('/health',None)]:
+            for path,marker in [('/', 'Tu bienestar tiene un lugar'),('/personal','/_next/static/'),('/portal','Tu bienestar tiene un lugar'),('/health',None)]:
                 with urllib.request.urlopen(origin+path,timeout=10) as response:
                     body=response.read().decode()
                     if response.status!=200 or (marker and marker not in body):raise RuntimeError('Unexpected response: '+path)

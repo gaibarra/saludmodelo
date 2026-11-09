@@ -29,6 +29,21 @@ type Setup = {
   questionnaire_services: Service[];
 };
 type Grant = {
+  person_name: string;
+  approved_by_name: string;
+  details: {
+    state: string;
+    account_active: boolean;
+    service_name: string;
+    school: number | null;
+    school_name: string;
+    institution_name: string;
+    site_name: string;
+    approved_by: string;
+    approved_at: string | null;
+    revoked_by: string | null;
+    coverage_issue: string;
+  };
   substitutes: number | null;
   id: number;
   username: string;
@@ -544,9 +559,30 @@ export default function Administration() {
                         </option>
                       ))}
                     </select>
-                    <label htmlFor="grant-substitutes">Nombramiento titular a suplir (opcional)</label>
-                    <select id="grant-substitutes" name="substitutes"><option value="">Nombramiento independiente</option>{grants.filter(g=>!g.revoked_at&&!g.substitutes).map(g=><option key={g.id} value={g.id}>#{g.id} · {g.username} · {ROLES[g.role]} · {setup.services.find(s=>s.id===g.service)?.name} · {g.starts} — {g.ends}</option>)}</select>
-                    <p>Para suplencia, elija otra persona, el mismo servicio y rol, y fechas dentro de la vigencia del titular. Revocar al titular revoca sus suplencias. No se transfieren tareas ni firmas.</p>
+                    <label htmlFor="grant-substitutes">
+                      Nombramiento titular a suplir (opcional)
+                    </label>
+                    <select id="grant-substitutes" name="substitutes">
+                      <option value="">Nombramiento independiente</option>
+                      {grants
+                        .filter((g) => !g.revoked_at && !g.substitutes)
+                        .map((g) => (
+                          <option key={g.id} value={g.id}>
+                            #{g.id} · {g.username} · {ROLES[g.role]} ·{" "}
+                            {
+                              setup.services.find((s) => s.id === g.service)
+                                ?.name
+                            }{" "}
+                            · {g.starts} — {g.ends}
+                          </option>
+                        ))}
+                    </select>
+                    <p>
+                      Para suplencia, elija otra persona, el mismo servicio y
+                      rol, y fechas dentro de la vigencia del titular. Revocar
+                      al titular revoca sus suplencias. No se transfieren tareas
+                      ni firmas.
+                    </p>
                     <label htmlFor="grant-starts">Inicio de vigencia</label>
                     <input
                       id="grant-starts"
@@ -576,14 +612,82 @@ export default function Administration() {
                     grants.map((g) => (
                       <div className="row" key={g.id}>
                         <h3>
-                          #{g.id} · {g.username} · {ROLES[g.role]}
+                          #{g.id} · {g.person_name} · {ROLES[g.role] || g.role}
                         </h3>
+                        <dl>
+                          <dt>Usuario</dt>
+                          <dd>{g.username}</dd>
+                          <dt>Institución</dt>
+                          <dd>{g.details.institution_name}</dd>
+                          <dt>Escuela</dt>
+                          <dd>
+                            {g.details.school_name || "Sin escuela asignada"}
+                          </dd>
+                          <dt>Servicio</dt>
+                          <dd>{g.details.service_name}</dd>
+                          <dt>Sede del servicio</dt>
+                          <dd>{g.details.site_name}</dd>
+                          <dt>Tipo de nombramiento</dt>
+                          <dd>
+                            {g.substitutes
+                              ? `Suplencia del nombramiento #${g.substitutes}`
+                              : "Titular"}
+                          </dd>
+                          <dt>Vigencia (año-mes-día)</dt>
+                          <dd>
+                            {g.starts} — {g.ends}
+                          </dd>
+                          <dt>Estado del nombramiento</dt>
+                          <dd>
+                            {g.details.state}
+                            {!g.details.account_active && " · Cuenta inactiva"}
+                          </dd>
+                          <dt>Fundamento y competencia confirmada</dt>
+                          <dd style={{ whiteSpace: "pre-wrap" }}>
+                            {g.rationale || "Sin fundamento registrado"}
+                          </dd>
+                          <dt>Aprobado por</dt>
+                          <dd>
+                            {g.details.approved_by} ({g.approved_by_name})
+                          </dd>
+                          <dt>Fecha de aprobación</dt>
+                          <dd>
+                            {g.details.approved_at
+                              ? new Date(g.details.approved_at).toLocaleString(
+                                  "es-MX",
+                                )
+                              : "No consta en el historial"}
+                          </dd>
+                          {g.revoked_at && (
+                            <>
+                              <dt>Revocado por</dt>
+                              <dd>{g.details.revoked_by || "No registrado"}</dd>
+                              <dt>Fecha de revocación</dt>
+                              <dd>
+                                {new Date(g.revoked_at).toLocaleString("es-MX")}
+                              </dd>
+                            </>
+                          )}
+                        </dl>
                         <p>
-                          {setup.services.find((s) => s.id === g.service)?.name}{" "}
-                          · {g.starts} — {g.ends}
+                          <strong>
+                            Recepción de solicitudes del servicio:{" "}
+                          </strong>
+                          {g.details.coverage_issue || "Disponible"}.
                         </p>
-                        <p>{g.rationale}</p>
-                        {g.substitutes && <p>Suplencia del nombramiento #{g.substitutes}</p>}
+                        {g.details.school && (
+                          <p>
+                            <Link href={`/agenda?school=${g.details.school}`}>
+                              Consultar o configurar los recursos y sedes de
+                              agenda
+                            </Link>
+                          </p>
+                        )}
+                        <p>
+                          La vigencia del nombramiento y la disponibilidad del
+                          servicio se verifican por separado. Las citas
+                          requieren una propuesta y la aceptación del usuario.
+                        </p>
                         {g.revoked_at ? (
                           <p>Revocado: {g.revocation_reason}</p>
                         ) : (
@@ -843,7 +947,7 @@ function HelpEditor({
         {q.code} · {q.section}
       </small>
       <h2>{q.original}</h2>
-      <SourceChanges key={q.id} instance={q.id} onChange={onChange}/>
+      <SourceChanges key={q.id} instance={q.id} onChange={onChange} />
       <p>
         {q.published ? "Publicada" : "En preparación"} ·{" "}
         {latest ? `Ayuda versión ${latest.number}` : "Sin ficha de ayuda"}

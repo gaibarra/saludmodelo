@@ -82,7 +82,7 @@ const titles: Record<string, string> = {
   respond: "Enviar información",
   propose: "Proponer cita",
   accept: "Aceptar propuesta",
-  accept_phone: "Registrar aceptación telefónica",
+  accept_phone: "Confirmar aceptación por teléfono",
   another_option: "Solicitar otra opción",
   decline: "No disponible",
   withdraw: "Retirar solicitud",
@@ -374,6 +374,34 @@ export function AppointmentCard({
             disabled={busy}
             style={{ border: 0, padding: 0, margin: 0 }}
           >
+            {staff && row.status === "pending" && (
+              <p>
+                Primero propone fecha, hora y sede. La cita se confirma cuando
+                el usuario acepta desde su cuenta o por teléfono.
+              </p>
+            )}
+            {staff &&
+              choices.includes("accept_phone") &&
+              action !== "accept_phone" && (
+                <section>
+                  <p>
+                    El usuario puede aceptar desde su cuenta. Si ya aceptó por
+                    teléfono, registra su aceptación para confirmar la cita.
+                  </p>
+                  <button
+                    type="button"
+                    className="portal-button"
+                    disabled={busy || changed}
+                    onClick={() => {
+                      setAction("accept_phone");
+                      setActionVersion(row.etag);
+                      setError("");
+                    }}
+                  >
+                    Confirmar aceptación por teléfono
+                  </button>
+                </section>
+              )}
             <label>
               Acción
               <select
@@ -479,6 +507,11 @@ export function AppointmentCard({
                 )}
                 {["accept_phone", "contact"].includes(action) && (
                   <>
+                    <p>
+                      {action === "accept_phone"
+                        ? "Revisa la propuesta y registra la llamada en la que el usuario aceptó. La cita quedará confirmada al guardar."
+                        : "Registrar una llamada no confirma la cita. Si el usuario aceptó una propuesta vigente, utiliza «Confirmar aceptación por teléfono»."}
+                    </p>
                     <label>
                       Fecha y hora de llamada
                       <input
@@ -489,7 +522,9 @@ export function AppointmentCard({
                       />
                     </label>
                     <label>
-                      Persona contactada (o destinatario si no respondió)
+                      {action === "accept_phone"
+                        ? "Persona que aceptó la cita"
+                        : "Persona contactada (o destinatario si no respondió)"}
                       <input name="contact_person" maxLength={150} required />
                     </label>
                     {action === "contact" ? (

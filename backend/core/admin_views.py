@@ -100,7 +100,7 @@ class AssignmentView(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     queryset = RoleAssignment.objects.none()
     serializer_class = AssignmentSerializer
     def get_queryset(self):
-        return RoleAssignment.objects.filter(service__in=managed_services(self.request.user)).select_related('user', 'approved_by').order_by('-id')
+        return RoleAssignment.objects.filter(service__in=managed_services(self.request.user)).select_related('user', 'approved_by', 'revoked_by', 'service__school', 'service__site__campus__institution').order_by('-id')
     @extend_schema(request=AssignmentInput, responses={201: AssignmentSerializer})
     @transaction.atomic
     def create(self, request):

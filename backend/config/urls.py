@@ -103,3 +103,14 @@ urlpatterns += [path("api/v1/schools/<int:pk>/accounts/<int:user>/name/",SchoolA
 
 from core.portal_account import PatientContact,PatientDetail
 urlpatterns += [path("api/v1/public/profile/",PatientContact.as_view()),path("api/v1/public/appointments/<uuid:public_id>/",PatientDetail.as_view())]
+
+from core.student_workspace import WorkspaceContext,StudentOverview,StudentPractices,StudentReports
+urlpatterns += [
+    path('api/v1/academic/workspace/',WorkspaceContext.as_view()),
+    path('api/v1/academic/me/',StudentOverview.as_view()),
+    path('api/v1/academic/me/practices/',StudentPractices.as_view()),
+    path('api/v1/academic/me/reports/',StudentReports.as_view()),
+]
+
+from core.staff_workspace import StaffWorkspace
+urlpatterns += [path("api/v1/staff/workspace/",StaffWorkspace.as_view())]

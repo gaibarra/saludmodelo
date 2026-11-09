@@ -22,6 +22,7 @@ type Board = {
 export default function StaffRequests() {
   const [board, setBoard] = useState<Board>();
   const [error, setError] = useState("");
+  const [target, setTarget] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [onlyMessages, setOnlyMessages] = useState(false);
   const [search, setSearch] = useState("");
@@ -29,7 +30,10 @@ export default function StaffRequests() {
     const s = await api<{ authenticated: boolean; csrf: string }>("session/");
     setCsrf(s.csrf);
     if (!s.authenticated) throw Error("Ingresa con tu cuenta del personal.");
-    setBoard(await api<Board>("staff/appointments/"));
+    const selected=new URLSearchParams(window.location.search).get("request");
+    setTarget(selected);
+    try {setBoard(await api<Board>("staff/appointments/"+(selected?`?request=${encodeURIComponent(selected)}`:"")));setError("");}
+    catch {setBoard(undefined);throw new Error("La solicitud no está disponible o ya no tienes acceso. Vuelve a Mis pendientes.");}
   }, []);
   useEffect(() => {
     refresh().catch((e) => setError((e as Error).message));
@@ -45,6 +49,7 @@ export default function StaffRequests() {
     <main className="salud-portal portal-staff">
       <Link href="/personal">← Personal</Link>
       <h1>Atención y agenda</h1>
+      <p><Link href="/personal?seccion=pendientes&espacio=personal">Mis pendientes</Link>{target&&<> · <Link href="/solicitudes-servicio">Ver todas las solicitudes autorizadas</Link></>}</p>
       <p>
         La Dirección consulta la operación. Sólo el responsable de atención y
         agenda o su suplente vigente puede gestionar citas. Una cuenta creada no

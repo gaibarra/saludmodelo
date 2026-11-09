@@ -33,6 +33,44 @@ class SchoolAccountTests(TestCase):
         self.assertEqual(self.client.get(self.base,{'q':'inexistente'}).data['count'],0)
         self.assertEqual(self.client.get(self.base,{'state':'inactive'}).data['count'],0)
         self.assertEqual(self.client.get(self.base,{'state':'invalid'}).status_code,400)
+    def test_program_filter_scoped_combined_and_stable_options(self):
+        AcademicStudent.objects.create(institution=self.inst,school=self.school,user=self.user,enrollment='001',program='LFR')
+        member=SchoolMember.objects.get(user=self.user,school=self.school)
+        member.account_type='student';member.save()
+        foreign=get_user_model().objects.create_user('foreign')
+        SchoolMember.objects.create(user=foreign,school=self.other)
+        AcademicStudent.objects.create(institution=self.inst,school=self.other,user=foreign,enrollment='002',program='DENTAL')
+        r=self.client.get(self.base,{'program':'LFR','q':'Ana','account_type':'student'})
+        self.assertEqual(r.data['count'],1)
+        self.assertEqual(r.data['programs'],['LFR'])
+        for params in [{'program':'DENTAL'},{'program':'LFR','state':'inactive'},{'program':'LFR','account_type':'collaborator'}]:
+            r=self.client.get(self.base,params)
+            self.assertEqual(r.data['count'],0)
+            self.assertEqual(r.data['programs'],['LFR'])
+        self.assertEqual(self.client.get(self.base).data['count'],1)
+        self.assertEqual(self.client.get(f'/api/v1/schools/{self.other.pk}/accounts/').status_code,404)
+
+    def test_detail_assignments_only_from_selected_school(self):
+        from .models import Campus, Site, Service, RoleAssignment
+        campus=Campus.objects.create(institution=self.inst,name='Campus')
+        site=Site.objects.create(campus=campus,name='Sede')
+        service=Service.objects.create(site=site,school=self.school,name='Fisioterapia')
+        other=Service.objects.create(site=site,school=self.other,name='Dental')
+        self.assertEqual(self.value()['assignments'],[])
+        values=dict(user=self.user,approved_by=self.actor,role='scheduler',starts=self.today,ends=self.today+timedelta(days=10))
+        own=RoleAssignment.objects.create(service=service,**values)
+        RoleAssignment.objects.create(service=other,**values)
+        rows=self.value()['assignments']
+        self.assertEqual([r['id'] for r in rows],[own.pk])
+        self.assertEqual(rows[0]['details']['state'],'Vigente')
+        self.assertEqual(rows[0]['details']['service_name'],'Fisioterapia')
+        own.revoked_at=timezone.now();own.revoked_by=self.actor;own.revocation_reason='Fin de función';own.save()
+        rows=self.value()['assignments']
+        self.assertEqual(rows[0]['details']['state'],'Revocado')
+        self.assertEqual(rows[0]['revocation_reason'],'Fin de función')
+        self.assertNotIn('assignments',self.client.get(self.base).data['results'][0])
+        self.assertEqual(self.client.get(f'/api/v1/schools/{self.other.pk}/accounts/{self.user.pk}/').status_code,404)
+
     def test_edit_conflict_audit_and_no_privilege_changes(self):
         payload=self.edit(first_name='Ana actualizada')
         r=self.client.patch(self.url,payload,format='json');self.assertEqual(r.status_code,200,r.data)

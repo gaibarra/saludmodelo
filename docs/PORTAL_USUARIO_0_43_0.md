@@ -1,6 +1,6 @@
 # Mi cuenta y solicitudes de varios servicios — 0.43.0
 
-Estado: implementación y pruebas terminadas; **no publicada**. Producción continúa en 0.42.1.
+Estado: **publicada el 27/10/2026 con autorización expresa**. Backend y frontend 0.43.0; worker conservado.
 
 ## Comportamiento
 
@@ -52,3 +52,7 @@ Preparar backend y frontend 0.43.0, conservando worker y configuración. Publica
 - Al cambiar de sesión se invalida también cualquier consulta anterior en vuelo, para que una respuesta antigua no restablezca la identidad anterior en pantalla.
 
 Paquete final preparado: `deploy/demo/runtime/releases/0.43.0-20261027T211641Z`. Restauración ensayada: 3,376 filas originales conservadas en 46 tablas con registros; esquema 0051, sin migraciones nuevas. Imágenes inmutables y reversión verificadas. Evidencias de pruebas y compilación en `validation/` del paquete privado. El paquete preliminar quedó marcado como sustituido.
+
+## Publicación autorizada
+
+Activado el paquete final el 27/10/2026, con respaldo previo, respaldo con backend pausado y copia de archivos privados. Sin migraciones nuevas ni restauración de base. Las rutas HTTPS y el registro visible en escritorio/móvil fueron verificados sin crear cuentas ni solicitudes. Se conservaron 21 contenedores protegidos, incluido worker. El catálogo aún no presenta servicios habilitados para solicitudes: Dirección debe completar los responsables y recursos reales.

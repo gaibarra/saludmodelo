@@ -60,6 +60,9 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
     const card = staff
       .locator(".portal-request")
       .filter({ hasText: "agenda@example.invalid" });
+    await expect(
+      card.getByRole("button", { name: "Confirmar aceptación por teléfono" }),
+    ).toHaveCount(0);
     await card
       .getByRole("combobox", { name: /Acción/ })
       .selectOption("request_information");
@@ -129,8 +132,11 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
     ).toBeVisible();
     await propose();
     await card
-      .getByRole("combobox", { name: /Acción/ })
-      .selectOption("accept_phone");
+      .getByRole("button", {
+        name: "Confirmar aceptación por teléfono",
+        exact: true,
+      })
+      .click();
     // datetime-local minutes would precede the proposal; explicitly include seconds.
     const callTime = await staff.evaluate(() => {
       const d = new Date();
@@ -138,9 +144,7 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
       return d.toISOString().slice(0, 19);
     });
     await card.getByLabel("Fecha y hora de llamada").fill(callTime);
-    await card
-      .getByLabel("Persona contactada (o destinatario si no respondió)")
-      .fill("Usuario titular");
+    await card.getByLabel("Persona que aceptó la cita").fill("Usuario titular");
     await card
       .getByLabel("Observación de aceptación expresa")
       .fill("Aceptó expresamente fecha, hora y sede");
@@ -151,11 +155,14 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
       .check();
     await card
       .getByRole("button", {
-        name: "Registrar aceptación telefónica",
+        name: "Confirmar aceptación por teléfono",
         exact: true,
       })
       .click();
     await expect(card.getByText("Confirmada", { exact: true })).toBeVisible();
+    await expect(
+      card.getByRole("button", { name: "Confirmar aceptación por teléfono" }),
+    ).toHaveCount(0);
     await page.reload();
     await showOwn("Próximas citas");
     await expect(own).toContainText("Aceptación: por teléfono");
@@ -164,7 +171,7 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
       .click();
     await expect(own).toContainText("Cambio de disponibilidad");
     await expect(own).toContainText("Sustituye propuesta");
-    await own.screenshot({ path: "../docs/capturas/portal-agenda-0.43.0.png" });
+    await own.screenshot({ path: "../docs/capturas/portal-agenda-0.45.1.png" });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(
       await page.evaluate(

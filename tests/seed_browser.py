@@ -313,3 +313,28 @@ if os.environ.get('E2E_ACCOUNT_PICKER')=='1':
         person=User.objects.create_user(username,first_name=first,last_name=last)
         InstitutionMember.objects.create(institution=si,user=person)
         SchoolMember.objects.create(school=school,user=person)
+
+# Student workspace scenarios, exclusively in this private test database.
+if os.environ.get('E2E_STUDENT_WORKSPACE')=='1':
+    from core.academic_assessment import build_snapshot,digest
+    empty=User.objects.create_user('e2e_student_empty',password=os.environ['E2E_PASSWORD'],first_name='ALUMNA',last_name='SALUD PRUEBA')
+    InstitutionMember.objects.create(user=empty,institution=si)
+    SchoolMember.objects.create(user=empty,school=health_school,account_type='student')
+    AcademicStudent.objects.create(user=empty,institution=si,school=health_school,enrollment='SAL-002',program='LFR')
+    dual=User.objects.create_user('e2e_student_dual',password=os.environ['E2E_PASSWORD'],first_name='ALUMNO',last_name='DOBLE PRUEBA')
+    InstitutionMember.objects.create(user=dual,institution=si)
+    SchoolMember.objects.create(user=dual,school=dental_school,account_type='both')
+    AcademicStudent.objects.create(user=dual,institution=si,school=dental_school,enrollment='DOB-003',program='CDX')
+    RoleAssignment.objects.create(user=dual,service=svc,role='clinical',starts=timezone.localdate()-timedelta(days=2),ends=timezone.localdate()+timedelta(days=30),approved_by=dd)
+    snapshot=build_snapshot(dcycle)
+    AcademicCycleReport.objects.create(cycle=dcycle,sequence=2,source_revision=dcycle.revision,snapshot=snapshot,digest=digest(snapshot),client_key=uuid.uuid4(),created_by=dd,closed_by=dd,closed_at=timezone.now(),close_reason='Informe histórico sintético; ciclo reabierto para prácticas.')
+
+# Staff-home fixtures are exclusive to the disposable browser database.
+if os.environ.get('E2E_STAFF_WORKSPACE')=='1':
+    from core.models import PatientProfile,AppointmentRequest
+    patient_user=User.objects.create_user('e2e_work_patient',password=os.environ['E2E_PASSWORD'])
+    patient=PatientProfile.objects.create(user=patient_user,email_normalized='work@example.invalid',phone='9991234567')
+    service=Service.objects.get(name='Servicio de ensayo psicologia')
+    AppointmentRequest.objects.create(patient=patient,service=service,service_slug='odontologia',site_preference='indistinta',client_key=uuid.uuid4(),reason='Consulta general',availability='Tarde')
+    no_role=User.objects.create_user('e2e_work_none',password=os.environ['E2E_PASSWORD'])
+    SchoolMember.objects.create(user=no_role,school=service.school,account_type='collaborator')

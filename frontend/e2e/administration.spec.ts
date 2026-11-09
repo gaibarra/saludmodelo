@@ -1546,10 +1546,17 @@ test('suplencias: nombramiento temporal y revocación vinculada',async({page})=>
   await expect(page.getByRole('status')).toHaveText('Registro guardado.');
   await expect(page.getByText(`Suplencia del nombramiento #${source}`,{exact:true})).toBeVisible();
   const holder=page.locator('.row').filter({has:page.getByRole('heading',{name:/e2e_coverage_holder/})});
+  await expect(holder.getByText('Estado del nombramiento', {exact:true})).toBeVisible();
+  await expect(holder.getByText('Vigente', {exact:true})).toBeVisible();
+  await expect(holder.getByText('Aprobado por', {exact:true})).toBeVisible();
+  await expect(holder.getByText('Fecha de aprobación', {exact:true})).toBeVisible();
+  await expect(holder.getByText('Recepción de solicitudes del servicio:', {exact:true})).toBeVisible();
   await holder.getByLabel('Motivo de revocación').fill('Finaliza cobertura sintética del titular.');
   await holder.getByRole('button',{name:'Revocar nombramiento',exact:true}).click();
   const substitute=page.locator('.row').filter({has:page.getByRole('heading',{name:/e2e_coverage_sub/})});
   await expect(substitute.getByText(/Revocación del nombramiento titular/)).toBeVisible();
+  await expect(substitute.getByText('Revocado', {exact:true})).toBeVisible();
+  await expect(substitute.getByText('Revocado por', {exact:true})).toBeVisible();
   await expect(substitute.getByRole('button',{name:'Revocar nombramiento',exact:true})).toHaveCount(0);
 });
 

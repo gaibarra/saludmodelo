@@ -10,6 +10,7 @@ from .person_names import person_name
 from .access import scopes
 from .governance import managed_institutions
 from .school_access import managed_schools
+from .health_academic import STUDENTS, student_roles
 
 
 def context(user):
@@ -17,7 +18,7 @@ def context(user):
     # Actual capabilities, including cashier history, not the "both" classification.
     from .cash import shifts
     work=bool(managed_institutions(user).exists() or managed_schools(user).exists()
-              or scopes(user,{x[0] for x in RoleAssignment._meta.get_field('role').choices}).exists()
+              or scopes(user,{x[0] for x in RoleAssignment._meta.get_field('role').choices} - STUDENTS).exists()
               or shifts(user).exists())
     return {'student':{'id':student.pk,'school':student.school_id,'school_name':student.school.name if student.school else 'Escuela pendiente de confirmar'} if student else None,'can_work':work}
 
@@ -39,7 +40,7 @@ class StudentOverview(AcademicView):
             rows.append(row)
         states=list(AcademicPractice.objects.filter(placement__student=s).values('status').annotate(participations=Count('id'),minutes=Sum('minutes')).order_by('status'))
         pending=AcademicPractice.objects.filter(placement__student=s,status='returned',placement__revoked_at__isnull=True,placement__cycle__closed_at__isnull=True).count()
-        return Response({'pending_corrections':pending,'student':{'id':s.pk,'name':person_name(s.user),'enrollment':s.enrollment,'program':s.program,'school':s.school_id,'school_name':s.school.name if s.school else 'Escuela pendiente de confirmar','email':s.user.email,'mobile':member.mobile if member else ''},'placements':rows,'states':states,'can_work':context(request.user)['can_work']})
+        return Response({'pending_corrections':pending,'student':{'id':s.pk,'name':person_name(s.user),'enrollment':s.enrollment,'program':s.program,'school':s.school_id,'school_name':s.school.name if s.school else 'Escuela pendiente de confirmar','email':s.user.email,'mobile':member.mobile if member else '', 'roles':student_roles(user=request.user)},'placements':rows,'states':states,'can_work':context(request.user)['can_work']})
 
 class StudentPractices(AcademicView):
     @extend_schema(responses=OpenApiTypes.OBJECT)

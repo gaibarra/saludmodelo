@@ -1,4 +1,5 @@
 import io
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand,CommandError
 from django.utils import timezone
@@ -18,6 +19,8 @@ class Command(BaseCommand):
                 try:
                     for name in ['expire_appointments','tracking_reminders','worker','extract_evidence','process_ai','scheduled_reports']:
                         call_command(name,stdout=io.StringIO(),stderr=io.StringIO())
+                    if settings.CLINICAL_ENABLED:
+                        call_command('inspect_clinical_files',limit=2,stdout=io.StringIO(),stderr=io.StringIO())
                 except Exception:
                     write_json(directory/'worker.json',{**state,'state':'failed','updated_at':timezone.now().isoformat()})
                     raise CommandError('Ciclo fallido; consulte colas y diagnóstico privado. No se registran datos sensibles en la señal.')

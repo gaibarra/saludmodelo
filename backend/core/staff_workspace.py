@@ -20,11 +20,13 @@ from . import agenda
 from .coverage import covering
 from .tracking.workflow import WORK, EDIT, today as service_today
 
+from .health_academic import ROLES as HEALTH_ROLES, services as health_services, supervisor_services
+
 ROLES={'director':'Dirección de servicio','coordinator':'Coordinación del plan',
        'manager':'Responsable de servicio','scheduler':'Responsable de atención y agenda',
        'contributor':'Colaborador','compliance':'Validador de cumplimiento o jurídico',
        'clinical':'Validador clínico','developer':'Desarrollador','technical':'Administrador técnico',
-       'auditor':'Auditor de consulta'}
+       'auditor':'Auditor de consulta',**HEALTH_ROLES}
 
 
 def capabilities(user):
@@ -34,18 +36,21 @@ def capabilities(user):
     inst=managed_institutions(user); schools=managed_schools(user)
     director=inst.exists() or schools.exists()
     read=scopes(user,READ)
-    academic=director or placements(user).filter(supervisor=user,revoked_at__isnull=True,
-        service_id__in=scopes(user,SUPERVISE)).exists()
+    academic=director or health_services(user,'health_coordinator').exists() or health_services(user,'health_advisor').exists() or placements(user).filter(supervisor=user,revoked_at__isnull=True,
+        service_id__in=supervisor_services(user)).exists()
     modules=[{'id':'pending','label':'Mis pendientes','href':'/personal?seccion=pendientes','mode':'operate'},
              {'id':'account','label':'Mi cuenta','href':'/seguridad','mode':'operate'}]
     def add(key,label,href,allowed,operate=False):
         if allowed:modules.insert(-1,{'id':key,'label':label,'href':href,'mode':'operate' if operate else 'read'})
     add('direction','Panel de Dirección','/personal',director,True)
     agenda_services=list(agenda.service_rows(user)) if settings.PATIENT_PORTAL_ENABLED else []
-    add('agenda','Atención y agenda','/solicitudes-servicio',bool(agenda_services),any(agenda.can_operate(user,s) for s in agenda_services))
+    add('agenda','Atención y agenda','/calendario',bool(agenda_services) or managed_services(user).exists(),any(agenda.can_operate(user,s) for s in agenda_services))
     add('agenda_config','Configurar agenda',f'/agenda?school={schools.first()}',schools.exists(),True)
-    add('academic','Alumnos y prácticas','/academico',academic,director or placements(user).filter(supervisor=user,revoked_at__isnull=True,service_id__in=scopes(user,SUPERVISE)).exists())
-    add('assessment','Evaluación e informes','/academico/evaluaciones',academic,academic)
+    if settings.CLINICAL_ENABLED:
+        from .clinical_access import grants, patient_assignments
+        add('clinical','Expediente clínico','/expediente',grants(user,{'professional','archive','reviewer','coordinator'}).exists() or patient_assignments(user).exists(),True)
+    add('academic','Alumnos y prácticas','/academico',academic,director or health_services(user,'health_coordinator').exists() or placements(user).filter(supervisor=user,revoked_at__isnull=True,service_id__in=supervisor_services(user)).exists())
+    add('assessment','Evaluación e informes','/academico/evaluaciones',academic,director or health_services(user,'health_advisor').exists() or placements(user).filter(supervisor=user,service_id__in=supervisor_services(user)).exists())
     add('schools','Mis escuelas','/escuelas',manageable(user).exists(),True)
     add('cash','Caja','/caja',cash_services(user).exists(),shifts(user).filter(responsible=user,state__in=['planned','open']).exists() or director)
     add('tracking','Tareas y seguimiento','/seguimiento',read.exists(),scopes(user,WORK|{'director'}).exists())
@@ -114,6 +119,18 @@ def work_items(user):
                 else:continue
             else:continue
             add(f'appointment:{row.pk}','appointment',title,row.service,href,created,due,group,'Revisar solicitud',agenda.readiness(row.service))
+    if settings.PATIENT_PORTAL_ENABLED:
+        from .calendar_api import expiration
+        from .models import CalendarSession
+        expiration()
+        for s in CalendarSession.objects.filter(service__in=services,status__in=['held','confirmed','expired','review']).select_related('service__school','service__site','site'):
+            day=timezone.localdate(now,ZoneInfo(s.site.timezone))
+            if s.status=='held':title='En espera de aceptación';group='waiting';due=s.expires_at
+            elif s.status in ['expired','review']:title='Revisar otra opción de cita';group='attention';due=s.expires_at
+            elif s.starts<=now:title='Registrar asistencia o inasistencia';group='attention';due=s.ends
+            elif timezone.localdate(s.starts,ZoneInfo(s.site.timezone))==day:title='Cita confirmada de hoy';group='today';due=s.starts
+            else:continue
+            add(f'calendar:{s.pk}','appointment',title,s.service,f'/calendario?session={s.public_id}',s.created_at,due,group,'Revisar cita',agenda.readiness(s.service))
     ps=placements(user).filter(supervisor=user,revoked_at__isnull=True,cycle__closed_at__isnull=True)
     for practice in AcademicPractice.objects.filter(placement__in=ps,status='submitted').select_related('placement__student','placement__service__site','placement__service__school','placement__cycle'):
         if can_review(user,practice.placement):

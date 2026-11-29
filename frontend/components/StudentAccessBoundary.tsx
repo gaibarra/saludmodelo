@@ -28,7 +28,7 @@ export default function StudentAccessBoundary({
     (async () => {
       const session = await api<{ authenticated: boolean }>("session/");
       if (!active) return;
-      if (session.authenticated) {
+      if (session.authenticated && path !== "/expediente") {
         const context = await api<WorkspaceContext>("academic/workspace/");
         if (!active) return;
         const report = path.startsWith("/academico/informes/");
@@ -53,13 +53,26 @@ export default function StudentAccessBoundary({
           return;
         }
         if (!context.student || context.can_work) {
-          const work=await api<{modules:{href:string}[]}>("staff/workspace/?context=1");
+          const work = await api<{ modules: { id: string; href: string }[] }>(
+            "staff/workspace/?context=1",
+          );
           if (!active) return;
-          const allowed=path==="/personal" || path==="/alumno" || work.modules.some(m=>{
-            const base=m.href.split("?")[0];
-            return path===base || (base!=="/personal" && path.startsWith(base+"/"));
-          }) || (context.student && report);
-          if (!allowed) {router.replace("/personal?seccion=pendientes&espacio=personal");return;}
+          const allowed =
+            path === "/personal" ||
+            path === "/alumno" ||
+            work.modules.some(({ id, href }) => {
+              const base = href.split("?")[0];
+              return (
+                path === base ||
+                (base !== "/personal" && path.startsWith(base + "/")) ||
+                (id === "agenda" && path === "/solicitudes-servicio")
+              );
+            }) ||
+            (context.student && report);
+          if (!allowed) {
+            router.replace("/personal?seccion=pendientes&espacio=personal");
+            return;
+          }
         }
       }
       if (active) setChecked(path);

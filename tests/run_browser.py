@@ -32,6 +32,11 @@ with tempfile.TemporaryDirectory(prefix='salud-e2e-') as folder:
     env['DOCUMENT_SIGNATURES']=signatures(work/'signatures')
     (work/'document.docx').write_bytes(office())
     env['E2E_DOCUMENT']=str(work/'document.docx')
+    if env.get('E2E_CLINICAL') == '1':
+        env['CLINICAL_ENABLED']='1'
+        env['CLINICAL_STORAGE_KEY']=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
+        env['CLINICAL_DEVICE_PROOF_KEY']=secrets.token_urlsafe(32)
+        env['E2E_CLINICAL_FIXTURE']=str(work/'clinical-fixture.json')
     children=[];pg_started=False
     try:
         subprocess.run([str(PG_BIN/'initdb'),'-D',str(work/'pg'),'-A','trust','--no-locale','--encoding=UTF8'],check=True,stdout=subprocess.DEVNULL)

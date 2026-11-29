@@ -20,6 +20,8 @@ type Placement = {
   service_name: string;
   site_name: string;
   supervisor_name: string;
+  supervisor_label?: string;
+  student_roles?: string[];
   cycle_name: string;
   group: string;
   starts: string;
@@ -80,7 +82,7 @@ const sections = {
 type Section = keyof typeof sections;
 const stateLabels: Record<string, string> = {
   not_evaluated: "Pendiente de evaluación",
-  needs_review: "Pendiente de revisión del supervisor",
+  needs_review: "Pendiente de revisión docente",
   achieved: "Nivel alcanzado",
   not_achieved: "Por fortalecer",
 };
@@ -88,6 +90,7 @@ export default function StudentWorkspace() {
   const [section, setSection] = useState<Section>("inicio"),
     [data, setData] = useState<Overview>(),
     [session, setSession] = useState<Session>();
+  const [clinicalAccess,setClinicalAccess] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
@@ -135,6 +138,11 @@ export default function StudentWorkspace() {
       setCsrf(s.csrf);
       if (!live) return;
       setSession(s);
+      if (s.mfa_verified) {
+        api<{ available: boolean }>("clinical/access/").then((result) => {
+          if (live) setClinicalAccess(result.available);
+        }).catch(() => {});
+      }
       if (!s.authenticated) {
         setReady(true);
         return;
@@ -180,7 +188,7 @@ export default function StudentWorkspace() {
   }, [placement, refreshToken]);
   async function saved() {
     await Promise.all([refresh(), loadRows()]);
-    setNotice("Registro guardado. Tu supervisor revisará la información.");
+    setNotice("Registro guardado. Tu docente responsable revisará la información.");
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -250,8 +258,7 @@ export default function StudentWorkspace() {
   const s = data.student,
     assigned = data.placements.length > 0,
     capturable = data.placements.filter((p) => p.can_submit);
-  const returned =
-    data.pending_corrections;
+  const returned = data.pending_corrections;
   return (
     <main className="student-space">
       <header className="student-heading">
@@ -264,6 +271,7 @@ export default function StudentWorkspace() {
           <p>Programa: {s.program}</p>
         </div>
         <div className="student-account-actions">
+          {clinicalAccess && <Link href="/expediente">Consultar expedientes asignados</Link>}
           {data.can_work && (
             <Link href="/personal?espacio=personal">
               Ir a mi espacio de colaborador
@@ -319,7 +327,7 @@ export default function StudentWorkspace() {
             <h3>Tu cuenta está lista</h3>
             <p>
               Tu escuela aún no te asigna una práctica. Consulta a tu
-              coordinación para conocer el servicio, el periodo y tu supervisor.
+              coordinación para conocer el servicio, el periodo y tu docente responsable.
             </p>
             <p>
               Mientras tanto, revisa tus datos y cambia tu contraseña
@@ -334,7 +342,7 @@ export default function StudentWorkspace() {
               {returned > 0 ? (
                 <p>
                   Tienes {returned} práctica(s) devuelta(s). Revisa las
-                  observaciones de tu supervisor y envía tus correcciones.
+                  observaciones de tu docente responsable y envía tus correcciones.
                 </p>
               ) : (
                 <p>
@@ -374,7 +382,7 @@ export default function StudentWorkspace() {
       </section>
       <section hidden={section !== "practicas"}>
         <p>
-          Registra tu participación real. Tu supervisor revisa la evidencia y
+          Registra tu participación real. Tu docente responsable revisa la evidencia y
           valida el tiempo.
         </p>
         <div className="student-grid">
@@ -407,7 +415,7 @@ export default function StudentWorkspace() {
                   </select>
                 </label>
                 <PracticeFields />
-                <button>{busy ? "Enviando…" : "Enviar a mi supervisor"}</button>
+                <button>{busy ? "Enviando…" : "Enviar a mi docente"}</button>
               </fieldset>
             </form>
           </details>
@@ -630,7 +638,10 @@ function Assignment({ row: p }: { row: Placement }) {
         {p.cycle_name} · Grupo {p.group}
       </p>
       <p>Sede: {p.site_name}</p>
-      <p>Supervisor: {p.supervisor_name}</p>
+      <p>
+        {p.supervisor_label || "Supervisor"}: {p.supervisor_name}
+        {p.student_roles?.length ? ` · ${p.student_roles.join(", ")}` : ""}
+      </p>
       <p>
         Periodo: {p.starts} al {p.ends}
       </p>

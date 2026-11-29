@@ -36,6 +36,9 @@ class AgendaFixture:
             RoleAssignment.objects.create(user=u,service=s,role='scheduler',starts=today-timedelta(days=1),ends=today+timedelta(days=30),approved_by=self.operator)
         self.resource=AgendaResource.objects.create(school=self.school,site=self.site,name='Sillón',kind='chair');self.resource.services.set([self.service,self.same_service])
         self.foreign_resource=AgendaResource.objects.create(school=self.health,site=self.site,name='Consultorio',kind='room');self.foreign_resource.services.add(self.foreign_service)
+        from .models import ResourceException
+        for resource in [self.resource,self.foreign_resource]:
+            ResourceException.objects.create(resource=resource,starts=self.now-timedelta(days=1),ends=self.now+timedelta(days=365),available=True,reason='Disponibilidad exclusiva del ensayo',created_by=self.operator)
     def client_as(self,user):
         c=APIClient();c.force_authenticate(user);return c
     def create(self,user=None,service=None):
@@ -186,6 +189,8 @@ class AgendaTests(AgendaFixture,TestCase):
 
     def test_two_resources_and_disabled_professional(self):
         professional=AgendaResource.objects.create(school=self.school,site=self.site,name='Profesional',kind='professional',professional=self.scheduler);professional.services.add(self.service)
+        from .models import ResourceException
+        ResourceException.objects.create(resource=professional,starts=self.now-timedelta(days=1),ends=self.now+timedelta(days=365),available=True,reason='Horario de ensayo profesional',created_by=self.operator)
         row=self.create();row=self.action(row,'propose',starts=(self.now+timedelta(days=2)).isoformat(),ends=(self.now+timedelta(days=2,hours=1)).isoformat(),site=self.site.pk,resources=[self.resource.pk,professional.pk])
         self.assertEqual(AppointmentProposal.objects.get().resources.count(),2)
         self.scheduler.is_active=False;self.scheduler.save()

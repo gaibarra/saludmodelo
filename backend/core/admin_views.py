@@ -30,7 +30,12 @@ class SetupView(APIView):
         campuses = Campus.objects.filter(institution__in=institutions)
         sites = Site.objects.filter(archived_at__isnull=True,campus__in=campuses)
         services = managed_services(request.user).select_related('site__campus')
-        members = InstitutionMember.objects.filter(institution__in=institutions, user__is_active=True).select_related('user')
+        # Service delegates can appoint members of their service's school without
+        # acquiring an institutional mandate or seeing another school's roster.
+        member_scope = Q(institution__in=institutions)
+        for institution_id, school_id in managed_services(request.user).filter(school__isnull=False).values_list('school__institution_id', 'school_id').distinct():
+            member_scope |= Q(institution_id=institution_id, user__schoolmember__school_id=school_id)
+        members = InstitutionMember.objects.filter(member_scope, user__is_active=True).select_related('user').distinct().order_by('user__last_name', 'user__first_name', 'user_id')
         return Response({'institutions': list(institutions.values('id', 'name')), 'campuses': list(campuses.values('id', 'name', 'institution')), 'sites': list(sites.values('id', 'name', 'campus', 'timezone')), 'services': ServiceAdminSerializer(services, many=True).data, 'users': [{'id': m.user_id, 'username': m.user.username, 'name': person_name(m.user), 'institution': m.institution_id} for m in members], 'questionnaire_services': ServiceAdminSerializer(questionnaire_services(request.user).select_related('site__campus'), many=True).data})
 
 class CampusCreate(APIView):
@@ -115,6 +120,8 @@ class AssignmentView(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 raise ValidationError('Ya existe un titular de agenda en ese periodo; registre una suplencia.')
         user = get_object_or_404(get_user_model(), pk=data['user'], is_active=True, institutionmember__institution_id=service.site.campus.institution_id)
         if service.school_id and not SchoolMember.objects.filter(school_id=service.school_id,user=user).exists():raise ValidationError('La cuenta debe pertenecer a la escuela del servicio.')
+        from .health_academic import validate_assignment
+        validate_assignment(data,service,user)
         if user.pk == request.user.pk: raise ValidationError('No puede asignarse permisos a sí mismo.')
         if RoleAssignment.objects.filter(user=user, service=service, role=data['role'], revoked_at__isnull=True, starts__lte=data['ends'], ends__gte=data['starts']).exists():
             raise ValidationError('Ya existe un nombramiento de ese rol que coincide con este periodo.')

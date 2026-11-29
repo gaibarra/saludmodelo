@@ -15,7 +15,7 @@ from .models import PatientProfile, AppointmentRequest, SecurityEvent
 from .public_portal import patient_for
 from .school_account_profile import mobile
 from .workflow import Conflict
-from .agenda import private, item, expire_requests, OPEN
+from .agenda import private, item, expire_requests, OPEN, PENDING_REQUEST
 
 def revision(profile):
     return salted_hmac('patient-contact',f'{profile.pk}:{profile.phone}').hexdigest()
@@ -84,5 +84,5 @@ def summary_page(request, rows):
     try:part=paginator.page(page)
     except EmptyPage:raise ValidationError('Página fuera de rango.')
     return private({'count':paginator.count,'page':page,'pages':paginator.num_pages,'counts':counts,'server_time':now,
-        'open_requests':list(base.filter(status__in=OPEN).values('service_id','public_id')),
+        'open_requests':list(base.filter(status__in=PENDING_REQUEST).values('service_id','public_id')),
         'results':[item(row,summary=True) for row in part]})

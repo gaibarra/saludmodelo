@@ -88,7 +88,7 @@ class RoleAssignment(models.Model):
     revocation_reason=models.TextField(default='')
     user=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT)
     service=models.ForeignKey(Service,on_delete=models.PROTECT)
-    role=models.CharField(max_length=30,choices=[(r,r) for r in ['director','coordinator','manager','contributor','compliance','clinical','developer','technical','auditor','scheduler']])
+    role=models.CharField(max_length=30,choices=[(r,r) for r in ['director','coordinator','manager','contributor','compliance','clinical','developer','technical','auditor','scheduler','health_coordinator','health_advisor','health_intern','health_trainee']])
     starts=models.DateField()
     ends=models.DateField()
     approved_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name='+')
@@ -799,7 +799,7 @@ class AppointmentRequest(models.Model):
     service_slug=models.CharField(max_length=40)
     site_preference=models.CharField(max_length=20)
     preferred_day=models.DateField(null=True)
-    status=models.CharField(max_length=15,default='pending',choices=[('pending','Pendiente'),('confirmed','Confirmada'),('declined','No disponible'),('withdrawn','Retirada'),('information','Información pendiente'),('proposed','Propuesta pendiente'),('cancelled','Cancelada'),('attended','Asistió'),('absent','No asistió')])
+    status=models.CharField(max_length=15,default='pending',choices=[('pending','Pendiente'),('confirmed','Confirmada'),('declined','No disponible'),('withdrawn','Retirada'),('information','Información pendiente'),('proposed','Propuesta pendiente'),('cancelled','Cancelada'),('attended','Asistió'),('absent','No asistió'),('scheduled','Sesiones agendadas')])
     confirmed_start=models.DateTimeField(null=True)
     confirmed_site=models.CharField(max_length=20,blank=True)
     reviewed_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,on_delete=models.PROTECT,related_name='+')
@@ -808,7 +808,7 @@ class AppointmentRequest(models.Model):
     etag=models.PositiveIntegerField(default=1)
     created_at=models.DateTimeField(auto_now_add=True)
     class Meta:
-        constraints=[models.UniqueConstraint(fields=['patient','client_key'],name='patient_appointment_retry_key'),models.UniqueConstraint(fields=['patient','service'],condition=Q(status__in=['pending','information','proposed','confirmed']),name='one_open_appointment_per_service')]
+        constraints=[models.UniqueConstraint(fields=['patient','client_key'],name='patient_appointment_retry_key'),models.UniqueConstraint(fields=['patient','service'],condition=Q(status__in=['pending','information','proposed']),name='one_open_appointment_per_service')]
 
 
 class AcademicCycle(models.Model):
@@ -1016,3 +1016,107 @@ class AppointmentEvent(models.Model):
     created_at=models.DateTimeField(auto_now_add=True)
     class Meta:
         constraints=[models.UniqueConstraint(fields=['request','actor','client_key'],name='agenda_event_retry')]
+
+# Administrative appointment records; no clinical history or fabricated accounts.
+class CalendarPerson(models.Model):
+    school = models.ForeignKey(School, on_delete=models.PROTECT)
+    profile = models.ForeignKey(PatientProfile, null=True, blank=True, on_delete=models.PROTECT)
+    folio = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    first_name = models.CharField(max_length=150)
+    last_name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=20, blank=True)
+    email = models.EmailField(blank=True)
+    no_contact = models.BooleanField(default=False)
+    revision = models.PositiveIntegerField(default=1)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['school','profile'], condition=Q(profile__isnull=False), name='calendar_school_profile')]
+
+class CalendarSeries(models.Model):
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    service = models.ForeignKey(Service, on_delete=models.PROTECT)
+    person = models.ForeignKey(CalendarPerson, on_delete=models.PROTECT)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+class CalendarSession(models.Model):
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    person = models.ForeignKey(CalendarPerson, on_delete=models.PROTECT)
+    service = models.ForeignKey(Service, on_delete=models.PROTECT)
+    request = models.ForeignKey(AppointmentRequest, null=True, blank=True, on_delete=models.PROTECT)
+    series = models.ForeignKey(CalendarSeries, null=True, blank=True, on_delete=models.PROTECT)
+    site = models.ForeignKey(Site, on_delete=models.PROTECT)
+    resources = models.ManyToManyField(AgendaResource)
+    starts = models.DateTimeField()
+    ends = models.DateTimeField()
+    status = models.CharField(max_length=16, default='held', choices=[(x,x) for x in ['held','confirmed','cancelled','attended','absent','expired','review']])
+    expires_at = models.DateTimeField(null=True)
+    replaces = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT)
+    replaces_legacy = models.ForeignKey(AppointmentProposal, null=True, blank=True, on_delete=models.PROTECT)
+    origin = models.CharField(max_length=16)
+    acceptance = models.JSONField(default=dict)
+    accepted_at = models.DateTimeField(null=True)
+    instructions = models.CharField(max_length=2000, blank=True)
+    clinical_same_day_requested = models.BooleanField(default=False, db_default=False)
+    clinical_order = models.JSONField(default=dict, db_default={})
+    revision = models.PositiveIntegerField(default=1)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(starts__lt=F('ends')), name='calendar_session_interval'),
+            models.UniqueConstraint(fields=['replaces'],condition=Q(status='held'),name='calendar_one_replacement'),
+            models.UniqueConstraint(fields=['replaces_legacy'],condition=Q(status='held'),name='calendar_one_legacy_replacement')]
+        indexes = [models.Index(fields=['service','starts','ends'])]
+
+class ResourceOpening(models.Model):
+    resource = models.ForeignKey(AgendaResource, on_delete=models.PROTECT)
+    weekday = models.PositiveSmallIntegerField()
+    starts = models.TimeField()
+    ends = models.TimeField()
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(weekday__lte=6) & Q(starts__lt=F('ends')),name='calendar_opening_valid')]
+
+class ResourceException(models.Model):
+    resource = models.ForeignKey(AgendaResource, on_delete=models.PROTECT)
+    starts = models.DateTimeField()
+    ends = models.DateTimeField()
+    available = models.BooleanField(default=False)
+    reason = models.CharField(max_length=500)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(starts__lt=F('ends')),name='calendar_exception_interval')]
+
+class CalendarEvent(models.Model):
+    school = models.ForeignKey(School, on_delete=models.PROTECT)
+    service = models.ForeignKey(Service, null=True, on_delete=models.PROTECT)
+    session = models.ForeignKey(CalendarSession, null=True, on_delete=models.PROTECT, related_name='events')
+    person = models.ForeignKey(CalendarPerson, null=True, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    action = models.CharField(max_length=40)
+    channel = models.CharField(max_length=16)
+    reason = models.CharField(max_length=2000, blank=True)
+    details = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+class CalendarOperation(models.Model):
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    key = models.UUIDField()
+    digest = models.CharField(max_length=64)
+    result = models.JSONField(default=dict)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['actor','key'],name='calendar_operation_retry')]
+
+class CalendarLinkCode(models.Model):
+    profile = models.ForeignKey(PatientProfile, on_delete=models.PROTECT)
+    digest = models.CharField(max_length=64, unique=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True)
+
+
+# Loaded from a separate module to keep the clinical schema together.
+from .clinical_models import (  # noqa: E402,F401
+    ClinicalAssignment, ClinicalAttendance, ClinicalAudit, ClinicalAuthorization,
+    ClinicalDevice, ClinicalEpisode, ClinicalEstablishment, ClinicalFile,
+    ClinicalGrant, ClinicalNote, ClinicalPolicy, ClinicalRecord,
+)

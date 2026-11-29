@@ -18,7 +18,7 @@ Próximo desarrollo transversal dentro de P18, conectado con P09–P17 y P20: ex
 | P08 | C15,C18,R12; prompt §14 | Despliegue, MFA, respaldos cifrados, restauración RPO 1 h/RTO 4 h y monitoreo | Plantillas sin instalar; respaldo age y restauración sintética aislada implementados y probados (RECUPERACION.md). MFA y recuperación con segundo factor implementados en 0.9; monitoreo y alertas locales implementados (MONITOREO.md); recuperación excepcional MFA acotada implementada en 0.30; supervisión externa/5xx, recuperación de contraseña/cuentas excluidas, copia externa, PITR/retención y RPO/RTO de producción pendientes |
 | P09 | R01–R04, C15,C18 | Identidad, representación, agenda concurrente, privacidad y supervisión | Cuenta de paciente, solicitudes propias y confirmación manual por servicio implementadas en 0.32 detrás de bandera apagada; verificación de correo, representación, agenda concurrente y políticas de privacidad/retención pendientes |
 | P10 | OD01–OD10,R05,C03 | Tratamiento dental, odontograma, consentimientos y cobro | Pendiente |
-| P11 | FI01–FI10,R06,C04 | Episodios, sesiones, escalas y recursos | Pendiente |
+| P11 | FI01–FI10,R06,C04,C15,C18 | Expediente de Fisioterapia, entrevista inicial, continuidad y archivo histórico | [Plan de integración](PLAN_EXPEDIENTE_FISIOTERAPIA.md) preparado el 28/11/2026. Validación institucional e implementación pendientes |
 | P12 | NU01–NU08,R07,C05 | Mediciones, fórmulas versionadas y planes | Pendiente |
 | P13 | PS01–PS09,R08,C06 | Casos, participantes, crisis, privacidad | Pendiente |
 | P14 | DE01–DE09,C07 | Pruebas, protocolos, resultados y equipos | Pendiente |
@@ -227,3 +227,60 @@ Ampliación 0.44.2: filtro de programa académico implementado y probado; incluy
 0.45.1: confirmación telefónica visible implementada y probada; pendiente publicación autorizada exclusivamente frontend y validación institucional. Conserva aceptación expresa y permisos existentes; ODO-OBJ-11/12 parciales.
 
 0.45.1 publicada y verificada el 03/11/2026 con autorización específica: botón de confirmación telefónica visible en propuestas vigentes. Cerrado pendiente de publicación; validación institucional y objetivos clínicos siguen abiertos.
+
+0.46.0 Salud: cuatro roles académicos implementados y probados; nomenclatura/unidades preparadas y ensayadas sobre respaldo privado. Presentación de Dirección con acompañamiento en Escuela y hospitales externos terminada. Pendientes: autorización de publicación backend/frontend y catálogo; revisión institucional de nombramientos anteriores, asignación de Coordinadores/Asesores y etapas Pasante/Practicante, confirmación de unidades, ciclos/rotaciones/criterios y acuerdos/enlaces externos. No se inventan designaciones ni convenios, ni se habilita acceso hospitalario o expediente clínico.
+
+0.46.0 publicada y verificada el 09/11/2026: cuatro roles académicos disponibles, nombres oficiales y ámbitos de práctica externa incorporados; cerrado pendiente de publicación backend/frontend y catálogo. Siguen pendientes nombramientos reales, etapas de alumnos, recursos, confirmación de unidades, rotaciones y acuerdos externos. Sólo Fisioterapia recibe solicitudes; no se habilitaron los demás servicios automáticamente.
+
+Observaciones de Dirección de Salud recibidas por captura de correo: completar nombres, actividades y responsables de los programas de Coordinación Académica y Laboratorio de Ciencias del Deporte; identificar otros espacios externos cuando se definan. Presentación ajustada. Revisar posteriormente representación operativa de Nutrición como servicio en dos sedes sin fusionar historial automáticamente.
+
+0.46.1 — Observaciones de Dirección trasladadas al código: captura de programas y otros espacios académicos externos, y dos sedes de Nutrición explícitas. Pendiente publicación autorizada backend/frontend, captura de nombres oficiales de programas y responsables, revisión operativa de sede del Consultorio de Nutrición y acuerdos externos. La clasificación académica impide solicitudes públicas; no se fusionaron registros ni se cambiaron permisos por defecto.
+
+0.46.1 publicada y verificada el 09/11/2026 con autorización específica. Cerrado pendiente de despliegue backend/frontend; no se alteraron worker ni aplicaciones ajenas. Continúan pendientes nombres y captura de programas, sedes/responsables reales, acuerdos externos y configuración operativa de Nutrición. Ninguna designación ni habilitación pública automática.
+
+20/11/2026 — Agenda de Fisioterapia: sustituido nombramiento de prueba de Gloria Mely por designación expresa de Luis Rey Tun Martínez, vigente hasta 31/12/2026. Revisar continuidad antes de finalizar diciembre. Confirmar institucionalmente el recurso físico registrado y completar roles académicos; no se infiere validación de recursos por el nombramiento.
+
+20/11/2026 — Gladys designada para gestión de funciones en Fisioterapia hasta 31/12/2026 (nombramiento 9); Luis conserva agenda. Pendiente publicar corrección backend 0.46.2 del selector de personas para delegados de servicio; sin ella el nombramiento está vigente pero el formulario no permite escoger personas. Revisar renovación de ambas designaciones antes de terminar diciembre.
+
+0.46.2 publicada el 20/11/2026: resuelto el selector de personas para Gladys, verificado por HTTPS en su cuenta con alcance exclusivo a Fisioterapia. Cerrado pendiente de publicación de la corrección; permanece revisión de continuidad de nombramientos antes de finalizar diciembre y captura institucional de funciones académicas reales.
+
+## 0.47.0 — Calendario y atención asistida (publicado 20/11/2026)
+
+- Implementado: calendario Día/Semana/Mes/Lista, ficha escolar sin cuenta, teléfono/presencial, series hasta 52 sesiones, revisión de conflictos, reprogramación con aceptación, horarios/bloqueos, asistencia e historial, vínculo expreso con cuenta y convivencia con propuestas antiguas.
+- Verificado técnicamente: permisos, separación escolar, concurrencia, errores atómicos, vencimiento, contención de escrituras, navegador y restauración aislada.
+- Publicado con autorización expresa: backend/frontend/worker, migraciones 0053–0057, respaldos y comprobación HTTPS. Paquete `0.47.0-20261120T151617Z`; los 20 contenedores protegidos permanecen intactos.
+- Pendiente institucional: validar recursos reales, capturar horarios y cierres, revisar vigencia de nombramientos, practicar llamadas/recepción en Fisioterapia y evaluar adopción antes de ampliar. No habilitar automáticamente servicios sin cobertura.
+- ODO-OBJ-11, ODO-OBJ-12 y ODO-OBJ-13: avance parcial; validación institucional y alcance integral del expediente siguen pendientes. No incluye mensajería externa ni funciones clínicas nuevas.
+
+Actualización operativa 20/11/2026: Fisioterapia tiene registrados en su recurso existente los horarios oficiales de lunes a viernes 08:00–13:00 y 16:00–20:00. Captura autorizada y auditada; sin asignar disponibilidad a otros recursos/servicios. Continúan validación institucional, cierres extraordinarios y piloto operativo.
+
+## 28/11/2026 — Expediente clínico de Fisioterapia
+
+- Planificación de P11 registrada en [Plan de integración del expediente clínico de Fisioterapia](PLAN_EXPEDIENTE_FISIOTERAPIA.md) y decisión 267.
+- Validación institucional pendiente de reglamento y horario por sede, representación y supervisión, formatos y firma, consentimientos y privacidad, estudio y tarifas, custodia y ruta DGIS.
+- Desarrollo pendiente de primera valoración, notas y continuidad, reglas de asistencia, carga histórica con cotejo y piloto aislado. La incorporación de legajos reales y la puesta en marcha requieren su aceptación específica.
+
+### Ampliación y avance local de Fisioterapia y Readaptación Deportiva
+
+- P11 y alcance clínico de P14 implementados localmente como núcleo compartido de valoración, sesión, revisión, continuidad y cierre. Se añadió memoria gráfica desde dispositivos gestionados, carga de legajos con cotejo y coordinación de otros servicios de Salud en la agenda. Véase [plan ampliado](PLAN_EXPEDIENTE_FISIOTERAPIA.md) y decisión 268.
+- Pendiente institucional por sede: confirmar identificación del establecimiento, reglamentos y tarifas, responsables y recursos, formatos clínicos y de consentimiento y ruta DGIS y firma oficial. Verificar la pasarela de dispositivos con TI y comprobar grabación, inspección y resguardo en perfiles iOS y Android reales antes del piloto. Se conserva pendiente el alcance no clínico de P14.
+- Migraciones locales, pruebas aisladas y guías de configuración preparadas. Activación de producción, carga de legajos reales y ejercicio de restauración con infraestructura institucional pendientes.
+
+### Primer piloto con casos reales
+
+- Confirmados por usuario Fisioterapia en Campus Mérida y Gladys Guadalupe Marrufo Algarra como responsable clínica. El usuario informa aprobación y compartirá las referencias. Continúan pendientes la recepción de documentos y acuerdos aprobados, el entorno autorizado y la aplicación por sede.
+- Preparados el flujo de apertura desde citas atendidas, el cotejo del original autógrafo y la evaluación con indicadores agregados. El enlace móvil y los lotes históricos tienen habilitación separada. Ver [piloto de Campus Mérida](PILOTO_CLINICO_FISIOTERAPIA_MERIDA.md).
+
+- La versión 0.48.0 se publicó con autorización el 28/11/2026. Backend, frontend, worker y migraciones 0058–0061 verificados. La agenda de Fisioterapia y la atención pública siguen operativas y el expediente clínico permanece deshabilitado. Continúan pendientes la configuración aprobada de Campus Mérida y la activación específica del piloto. [Redeploy 0.48.0](../deploy/demo/REDEPLOY_0_48_0.md)
+
+### 0.48.1 — Revisar solicitud desde Mis pendientes
+
+- Publicada con autorización el 28/11/2026. La revisión desde «Mis pendientes» y el envío de respuesta se comprobaron con datos sintéticos. Se verificaron el enlace y el control de acceso publicados por HTTPS. [Redeploy 0.48.1](../deploy/demo/REDEPLOY_0_48_1.md)
+
+### 0.48.2 — Confirmación asistida desde la solicitud
+
+- Publicada con autorización el 29/11/2026. Verificadas por HTTPS la opción de agendar desde la ficha y la entrega del formulario. La confirmación presencial y telefónica se comprobó con solicitudes sintéticas. Queda pendiente la evaluación del recorrido con personal institucional. [Redeploy 0.48.2](../deploy/demo/REDEPLOY_0_48_2.md)
+
+### 0.48.3 — Valores iniciales de la cita asistida
+
+- Implementados y verificados la próxima hora en punto local, los 60 minutos de duración y la selección del único recurso activo de la sede. Paquete frontend preparado. Quedan pendientes la autorización de publicación y la evaluación institucional. [Redeploy 0.48.3](../deploy/demo/REDEPLOY_0_48_3.md)

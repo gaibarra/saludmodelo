@@ -22,6 +22,11 @@ from .person_names import person_name
 from .workflow import Conflict
 
 OPEN=['pending','information','proposed','confirmed']
+PENDING_REQUEST=['pending','information','proposed']
+
+def ensure_writable():
+    from django.conf import settings
+    if settings.AGENDA_READ_ONLY:raise PermissionDenied('La agenda está temporalmente en modo consulta. No se ha guardado ningún cambio.')
 
 def appointments_enabled():
     from .public_portal import enabled
@@ -51,6 +56,7 @@ def usable_resources(service):
         Q(professional__isnull=True)|Q(professional__is_active=True,professional__schoolmember__school_id=service.school_id)).distinct()
 
 def readiness(service):
+    if service.kind=='academic':return 'Programa o espacio de práctica académica; no recibe solicitudes de atención'
     if service.archived_at:return 'Servicio archivado'
     if not service.school_id:return 'Falta escuela responsable'
     if not service.confirmed:return 'Pendiente de confirmación del servicio'
@@ -92,7 +98,7 @@ def patient_actions(row, p, now):
         actions.append('another_option')
         if row.service and not readiness(row.service) and not p.resources.exclude(pk__in=usable_resources(row.service)).exists():actions.append('accept')
     if row.status=='confirmed' and (p.starts if p else row.confirmed_start) and (p.starts if p else row.confirmed_start)>now:actions.append('cancel')
-    if row.status=='cancelled' and row.service and not readiness(row.service) and not AppointmentRequest.objects.filter(patient=row.patient,service=row.service,status__in=OPEN).exclude(pk=row.pk).exists():actions.append('reopen')
+    if row.status=='cancelled' and row.service and not readiness(row.service) and not AppointmentRequest.objects.filter(patient=row.patient,service=row.service,status__in=PENDING_REQUEST).exclude(pk=row.pk).exists():actions.append('reopen')
     if row.status in OPEN and row.service and not row.service.archived_at:actions.append('message')
     return actions
 
@@ -166,6 +172,7 @@ class PatientRequests(APIView):
     @extend_schema(request=AgendaRequestInput,responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self,request):
+        ensure_writable()
         profile=patient(request.user);v=validated(AgendaRequestInput,request)
         # Lock the user profile to serialize duplicate/retry creation.
         PatientProfile.objects.select_for_update().get(pk=profile.pk)
@@ -183,7 +190,7 @@ class PatientRequests(APIView):
         issue=readiness(service)
         if issue:raise ValidationError('Este servicio aún no recibe solicitudes. Consulta su contacto en el directorio.')
         if v.get('preferred_site') and not usable_resources(service).filter(site_id=v['preferred_site']).exists():raise ValidationError('Sede no disponible en este servicio.')
-        if AppointmentRequest.objects.filter(patient=profile,service=service,status__in=OPEN).exists():raise ValidationError('Ya tiene una solicitud abierta para este servicio.')
+        if AppointmentRequest.objects.filter(patient=profile,service=service,status__in=PENDING_REQUEST).exists():raise ValidationError('Ya tiene una solicitud abierta para este servicio.')
         row=AppointmentRequest.objects.create(patient=profile,service_slug=service.public_slug or str(service.pk),client_key=v['client_key'],**values)
         event(row,request.user,'requested',message='Solicitud recibida; aún no hay cita confirmada.')
         return private(item(row),201)
@@ -233,6 +240,7 @@ def private(data,status=200):
     r=Response(data,status=status);r['Cache-Control']='private, no-store';return r
 
 def perform(request,initial,staff,payload=None):
+    ensure_writable()
     v=payload if payload is not None else validated(AgendaActionInput,request)
     if not staff:
         if v['action'] not in ['respond','accept','another_option','withdraw','cancel','reopen','message']:raise PermissionDenied('Acción reservada al responsable de agenda.')
@@ -272,6 +280,8 @@ def perform(request,initial,staff,payload=None):
             ids=sorted(set(v['resources']))
             resources=list(AgendaResource.objects.select_for_update().filter(pk__in=ids).order_by('pk'))
             if len(resources)!=len(ids) or any(not r.active or r.school_id!=service.school_id or r.site_id!=v['site'] or not usable_resources(service).filter(pk=r.pk).exists() for r in resources):raise ValidationError('Recursos ajenos, inactivos o de otra sede.')
+            from .calendar_api import legacy_extra_conflicts
+            legacy_extra_conflicts(service,row.patient,resources,v['starts'],v['ends'])
             busy=AppointmentProposal.objects.filter(resources__in=resources,starts__lt=v['ends'],ends__gt=v['starts']).filter(Q(status__in=['accepted','completed'])|Q(status='held',expires_at__gt=now))
             if busy.exists():raise ValidationError('Uno de los recursos ya está reservado en ese horario.')
             p=AppointmentProposal.objects.create(request=row,previous=p,site_id=v['site'],starts=v['starts'],ends=v['ends'],expires_at=min(now+timedelta(hours=service.agenda_hold_hours),v['starts']),instructions=v['instructions'],created_by=request.user)
@@ -281,6 +291,8 @@ def perform(request,initial,staff,payload=None):
             if not p or p.status!='held' or p.pk!=v.get('proposal') or p.expires_at<=now:raise ValidationError('La propuesta ya no está vigente.')
             if not service or readiness(service):raise ValidationError('El servicio requiere revisión antes de confirmar.')
             if p.resources.exclude(pk__in=usable_resources(service)).exists():raise ValidationError('Algún recurso ya no está disponible; solicite otra propuesta.')
+            from .calendar_api import legacy_extra_conflicts
+            legacy_extra_conflicts(service,row.patient,list(p.resources.select_related('site')),p.starts,p.ends)
             # Patient profile was locked first: concurrent cross-school acceptances serialize.
             overlap=AppointmentProposal.objects.filter(request__patient=row.patient,request__status__in=['confirmed','attended'],status__in=['accepted','completed'],starts__lt=p.ends,ends__gt=p.starts).exclude(request=row).select_related('request').first()
             if overlap:
@@ -304,10 +316,15 @@ def perform(request,initial,staff,payload=None):
             start=p.starts if p else row.confirmed_start
             if not start or start<=now:raise ValidationError('La cancelación debe realizarse antes del inicio.')
             release('cancelled');row.status='cancelled'
+            from .models import CalendarSession
+            for alternative in CalendarSession.objects.select_for_update().filter(replaces_legacy=p,status='held'):
+                alternative.status='cancelled';alternative.revision+=1;alternative.save(update_fields=['status','revision'])
+                from .calendar_api import audit
+                audit(request.user,'cancelled',service=alternative.service,person=alternative.person,session=alternative,reason='La cita original fue cancelada.')
         elif action=='reopen':
             need(['cancelled'])
             if not service or readiness(service):raise ValidationError('Servicio no disponible para reprogramar.')
-            if AppointmentRequest.objects.filter(patient=row.patient,service=service,status__in=OPEN).exclude(pk=row.pk).exists():raise ValidationError('Existe otra solicitud abierta.')
+            if AppointmentRequest.objects.filter(patient=row.patient,service=service,status__in=PENDING_REQUEST).exclude(pk=row.pk).exists():raise ValidationError('Existe otra solicitud abierta.')
             row.status='pending';row.confirmed_start=None;row.confirmed_site=''
         elif action in ['attended','absent']:
             need(['confirmed','attended','absent'])
@@ -362,6 +379,7 @@ class AgendaConfiguration(APIView):
     @extend_schema(request=ConfigurationInput,responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self,request,pk):
+        ensure_writable()
         school=self.school(request.user,pk);School.objects.select_for_update().get(pk=school.pk)
         v=validated(ConfigurationInput,request)
         if v['action']=='hold_hours':

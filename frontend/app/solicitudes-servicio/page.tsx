@@ -48,7 +48,7 @@ export default function StaffRequests() {
   return (
     <main className="salud-portal portal-staff">
       <Link href="/personal">← Personal</Link>
-      <h1>Atención y agenda</h1>
+      <p><Link href="/calendario">Abrir calendario de citas →</Link></p><h1>Atención y agenda</h1>
       <p><Link href="/personal?seccion=pendientes&espacio=personal">Mis pendientes</Link>{target&&<> · <Link href="/solicitudes-servicio">Ver todas las solicitudes autorizadas</Link></>}</p>
       <p>
         La Dirección consulta la operación. Sólo el responsable de atención y

@@ -107,6 +107,7 @@ const HELP: Record<string, string> = {
   escalation: "A quién consultar y cómo resolver una duda",
 };
 const ROLES: Record<string, string> = {
+  health_coordinator: "Coordinador", health_advisor: "Asesor", health_intern: "Pasante", health_trainee: "Practicante",
   director: "Dirección de servicio",
   coordinator: "Coordinación del plan",
   manager: "Responsable de servicio",

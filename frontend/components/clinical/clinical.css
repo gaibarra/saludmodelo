@@ -1,0 +1,72 @@
+.clinical-workspace {
+  max-width: 72rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 3vw, 2.5rem);
+}
+.clinical-header {
+  padding: 1.2rem 0;
+}
+.clinical-header h1 {
+  margin: 0;
+}
+.clinical-folio {
+  overflow-wrap: anywhere;
+}
+.clinical-actions,
+.clinical-inline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  margin-block: 0.75rem;
+}
+.clinical-actions [aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.clinical-fields {
+  display: grid;
+  gap: 0.85rem;
+}
+.clinical-fields fieldset {
+  padding: 1rem;
+  border: 1px solid #9daab5;
+  border-radius: 0.5rem;
+  min-width: 0;
+}
+.clinical-fields textarea,
+.clinical-fields input,
+.clinical-fields select {
+  width: 100%;
+}
+.clinical-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.5rem 1rem;
+}
+.clinical-summary,
+.clinical-timeline li {
+  margin-block: 0.5rem;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid #b8c1c9;
+}
+.clinical-summary button {
+  margin-inline-start: 0.5rem;
+}
+.clinical-document {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.clinical-document dt {
+  font-weight: 650;
+}
+.clinical-document dd {
+  margin: 0 0 0.8rem;
+}
+.clinical-media {
+  display: block;
+  max-width: min(100%, 32rem);
+  max-height: 22rem;
+  margin-block: 0.5rem;
+  object-fit: contain;
+}

@@ -1,0 +1,50 @@
+{% load tz %}
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nota para firma autógrafa</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 52rem; padding: 0 1rem }
+  dt { font-weight: 700 } dd { margin: 0 0 .5rem; white-space: pre-wrap }
+  li { overflow-wrap: anywhere } .signature { margin-top: 3rem; border-top: 1px solid }
+  @media print { .screen { display: none } body { margin: 0 } .signature { break-inside: avoid } }
+</style>
+</head>
+<body>
+<p class="screen">Imprima desde el navegador. Recabe las firmas y resguarde el original conforme al procedimiento de la sede.</p>
+<h1>Nota de atención para firma autógrafa</h1>
+<p>{{ case.establishment.name }} · {{ case.establishment.address }}<br>{{ case.service }} · {{ case.site }}</p>
+<p>Paciente {{ case.patient }} · Edad {{ case.age }} · Sexo registrado {{ case.identity.sex }}<br>
+Folio clínico {{ case.folio }}<br>
+Acto registrado el {% localtime off %}{{ local_care_at|date:"d/m/Y H:i T" }}{% endlocaltime %}<br>
+Nota {{ case.note }} · Revisión {{ case.note_revision }} · Política {{ case.policy }}</p>
+{% if history %}
+<h2>Historia de la valoración</h2>
+<dl>
+{% for label,value in history %}
+<dt>{{ label }}</dt><dd>{{ value }}</dd>
+{% endfor %}
+</dl>
+{% endif %}
+<h2>Registro del acto</h2>
+<p>{{ title }}{% if case.amendment_of %} · Adenda a {{ case.amendment_of }}{% endif %}</p>
+<dl>
+{% for label,value in attendance_data %}
+<dt>{{ label }}</dt><dd>{{ value }}</dd>
+{% endfor %}
+</dl>
+{% if case.data.measurements %}
+<h3>Mediciones y pruebas</h3>
+<ul>{% for row in case.data.measurements %}<li>{{ row.scale }} ({{ row.version }}) · {{ row.value }} {{ row.unit }} · {{ row.location }}</li>{% endfor %}</ul>
+{% endif %}
+{% if case.files %}
+<h3>Adjuntos aprobados del registro vinculado</h3>
+<ul>{% for file in case.files %}<li>{{ file.id }} · {{ file.digest }}</li>{% endfor %}</ul>
+{% endif %}
+<p>Código de cotejo <strong>{{ code }}</strong>. Fecha y hora de firma ____________________</p>
+<p class="signature">{{ case.author.name }} · Firma del autor</p>
+{% if case.author.id != case.signer.id %}<p class="signature">{{ case.signer.name }} · Firma del profesional supervisor</p>{% endif %}
+</body>
+</html>

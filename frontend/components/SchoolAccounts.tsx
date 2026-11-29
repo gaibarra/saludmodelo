@@ -4,16 +4,35 @@ import InstitutionalLogo from "./InstitutionalLogo";
 import { api } from "../lib/api";
 import "./school-accounts.css";
 type Assignment = {
-  id: number; role: string; starts: string; ends: string;
-  substitutes: number | null; rationale: string; revocation_reason: string;
-  details: {service_name: string; site_name: string; state: string; approved_by: string};
+  id: number;
+  role: string;
+  starts: string;
+  ends: string;
+  substitutes: number | null;
+  rationale: string;
+  revocation_reason: string;
+  details: {
+    service_name: string;
+    site_name: string;
+    state: string;
+    approved_by: string;
+  };
 };
-const assignmentRoles: Record<string,string> = {
-  director: "Dirección de servicio", coordinator: "Coordinación del plan",
-  manager: "Responsable de servicio", scheduler: "Responsable de atención y agenda",
-  contributor: "Colaborador", compliance: "Validador de cumplimiento o jurídico",
-  clinical: "Validador clínico", developer: "Desarrollador",
-  technical: "Administrador técnico", auditor: "Auditor de consulta",
+const assignmentRoles: Record<string, string> = {
+  director: "Dirección de servicio",
+  coordinator: "Coordinación del plan",
+  health_coordinator: "Coordinador",
+  health_advisor: "Asesor",
+  health_intern: "Pasante",
+  health_trainee: "Practicante",
+  manager: "Responsable de servicio",
+  scheduler: "Responsable de atención y agenda",
+  contributor: "Colaborador",
+  compliance: "Validador de cumplimiento o jurídico",
+  clinical: "Validador clínico",
+  developer: "Desarrollador",
+  technical: "Administrador técnico",
+  auditor: "Auditor de consulta",
 };
 type Account = {
   assignments?: Assignment[];
@@ -131,7 +150,17 @@ export default function SchoolAccounts({
     return () => {
       active = false;
     };
-  }, [open, school, search, state, typeFilter, program, page, tick, refreshToken]);
+  }, [
+    open,
+    school,
+    search,
+    state,
+    typeFilter,
+    program,
+    page,
+    tick,
+    refreshToken,
+  ]);
   function launch(next: Mode) {
     trigger.current = document.activeElement as HTMLElement;
     setSelected(undefined);
@@ -353,12 +382,23 @@ export default function SchoolAccounts({
             </label>
             <label>
               Programa académico
-              <select aria-label="Programa académico" value={program}
-                onChange={(e) => {setProgram(e.target.value);setPage(1);}}>
+              <select
+                aria-label="Programa académico"
+                value={program}
+                onChange={(e) => {
+                  setProgram(e.target.value);
+                  setPage(1);
+                }}
+              >
                 <option value="">Todos los programas</option>
-                {(rows?.programs || []).slice().sort((a,b)=>a.localeCompare(b,"es")).map((p)=>(
-                  <option key={p} value={p}>{p}</option>
-                ))}
+                {(rows?.programs || [])
+                  .slice()
+                  .sort((a, b) => a.localeCompare(b, "es"))
+                  .map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
               </select>
             </label>
             <button disabled={busy}>Buscar</button>
@@ -620,20 +660,47 @@ export default function SchoolAccounts({
                 )}
                 <section aria-label="Nombramientos en esta escuela">
                   <h3>Nombramientos en esta escuela</h3>
-                  {selected.assignments?.length ? selected.assignments.map((a) => (
-                    <article key={a.id} className="accounts-assignment">
-                      <h4>{assignmentRoles[a.role] || a.role}</h4>
-                      <p><strong>{a.details.service_name}</strong> · {a.details.state}</p>
-                      <dl>
-                        <dt>Sede</dt><dd>{a.details.site_name}</dd>
-                        <dt>Vigencia</dt><dd>{a.starts} — {a.ends} (año-mes-día)</dd>
-                        <dt>Asignación</dt><dd>{a.substitutes ? `Suplencia del nombramiento #${a.substitutes}` : `Titular · Nombramiento #${a.id}`}</dd>
-                        <dt>Aprobó</dt><dd>{a.details.approved_by}</dd>
-                        {a.rationale && <><dt>Fundamento</dt><dd>{a.rationale}</dd></>}
-                        {a.revocation_reason && <><dt>Revocación</dt><dd>{a.revocation_reason}</dd></>}
-                      </dl>
-                    </article>
-                  )) : <p>No tiene nombramientos registrados en esta escuela.</p>}
+                  {selected.assignments?.length ? (
+                    selected.assignments.map((a) => (
+                      <article key={a.id} className="accounts-assignment">
+                        <h4>{assignmentRoles[a.role] || a.role}</h4>
+                        <p>
+                          <strong>{a.details.service_name}</strong> ·{" "}
+                          {a.details.state}
+                        </p>
+                        <dl>
+                          <dt>Sede</dt>
+                          <dd>{a.details.site_name}</dd>
+                          <dt>Vigencia</dt>
+                          <dd>
+                            {a.starts} — {a.ends} (año-mes-día)
+                          </dd>
+                          <dt>Asignación</dt>
+                          <dd>
+                            {a.substitutes
+                              ? `Suplencia del nombramiento #${a.substitutes}`
+                              : `Titular · Nombramiento #${a.id}`}
+                          </dd>
+                          <dt>Aprobó</dt>
+                          <dd>{a.details.approved_by}</dd>
+                          {a.rationale && (
+                            <>
+                              <dt>Fundamento</dt>
+                              <dd>{a.rationale}</dd>
+                            </>
+                          )}
+                          {a.revocation_reason && (
+                            <>
+                              <dt>Revocación</dt>
+                              <dd>{a.revocation_reason}</dd>
+                            </>
+                          )}
+                        </dl>
+                      </article>
+                    ))
+                  ) : (
+                    <p>No tiene nombramientos registrados en esta escuela.</p>
+                  )}
                 </section>
                 <footer className="accounts-modal-footer">
                   <button

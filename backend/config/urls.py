@@ -114,3 +114,57 @@ urlpatterns += [
 
 from core.staff_workspace import StaffWorkspace
 urlpatterns += [path("api/v1/staff/workspace/",StaffWorkspace.as_view())]
+
+from core.calendar_api import CalendarFeed,People,Bookings,SessionAction,Hours,Availability,PatientCalendar,PatientCalendarAction,LinkCode,LinkPerson,LegacyCalendarAction
+urlpatterns += [
+ path('api/v1/staff/calendar/',CalendarFeed.as_view()),
+ path('api/v1/staff/calendar/people/',People.as_view()),
+ path('api/v1/staff/calendar/bookings/',Bookings.as_view()),
+ path('api/v1/staff/calendar/availability/',Availability.as_view()),
+ path('api/v1/staff/calendar/sessions/<uuid:public_id>/',SessionAction.as_view()),
+ path('api/v1/staff/calendar/legacy/<int:pk>/',LegacyCalendarAction.as_view()),
+ path('api/v1/staff/calendar/resources/<int:pk>/hours/',Hours.as_view()),
+ path('api/v1/staff/calendar/people/<int:pk>/link/',LinkPerson.as_view()),
+ path('api/v1/public/calendar/',PatientCalendar.as_view()),
+ path('api/v1/public/calendar/<uuid:public_id>/',PatientCalendarAction.as_view()),
+ path('api/v1/public/calendar/link-code/',LinkCode.as_view()),
+]
+
+from core import clinical_coordination as cc, clinical_devices as cd, clinical_files as cf, clinical_views as cv
+urlpatterns += [
+    path('api/v1/clinical/episodes/', cv.Episodes.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/', cv.EpisodeView.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/team/', cv.EpisodeTeam.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/authorizations/', cv.EpisodeAuthorizations.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/sessions/', cv.EpisodeSession.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/notes/', cv.EpisodeNotes.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/notes/<uuid:note_id>/', cv.NoteView.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/notes/<uuid:note_id>/review/', cv.NoteReview.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/files/', cf.ClinicalFiles.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/files/<uuid:file_id>/', cf.ClinicalFileView.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/files/<uuid:file_id>/chunks/<int:offset>/', cf.ClinicalChunk.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/files/<uuid:file_id>/finish/', cf.ClinicalFinish.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/files/<uuid:file_id>/review/', cf.ClinicalFileReview.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/files/<uuid:file_id>/content/', cf.ClinicalFileContent.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/coordination/', cc.EpisodeCoordination.as_view()),
+    path('api/v1/clinical/coordination/people/<int:person_id>/services/<int:service_id>/sites/<int:site_id>/', cc.CalendarCoordination.as_view()),
+    path('api/v1/clinical/coordination/people/<int:person_id>/services/<int:service_id>/sites/<int:site_id>/suggestions/', cc.CalendarSuggestions.as_view()),
+    path('api/v1/clinical/devices/proof/', cd.DeviceProof.as_view()),
+]
+urlpatterns += [path('api/v1/clinical/devices/status/<int:school_id>/', cd.DeviceStatus.as_view())]
+urlpatterns += [
+    path('api/v1/clinical/archive/people/', cv.ArchivePeople.as_view()),
+    path('api/v1/clinical/appointments/<uuid:session_id>/', cv.AppointmentClinicalAccess.as_view()),
+]
+
+urlpatterns += [
+    path('api/v1/clinical/access/', cv.ClinicalAccess.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/historical-continuity/', cv.HistoricalContinuity.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/attendance-review/', cv.AttendanceReview.as_view()),
+]
+urlpatterns += [path('api/v1/clinical/archive/manifest/', cf.ArchiveManifest.as_view())]
+
+urlpatterns += [
+    path('api/v1/clinical/appointments/ready/', cv.ReadyAppointments.as_view()),
+    path('api/v1/clinical/episodes/<uuid:episode_id>/notes/<uuid:note_id>/paper/', cv.NotePaper.as_view()),
+]

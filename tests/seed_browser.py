@@ -300,6 +300,8 @@ if os.environ.get('E2E_PORTAL_PILOT')=='1':
         agenda_user=User.objects.create_user('e2e_agenda_'+code,password=os.environ['E2E_PASSWORD'])
         SchoolMember.objects.create(school=school,user=agenda_user)
         resource=AgendaResource.objects.create(school=school,site=site,name='Recurso '+slug,kind='room');resource.services.add(service)
+        from core.models import ResourceException
+        ResourceException.objects.create(resource=resource,starts=timezone.now()-timedelta(days=1),ends=timezone.now()+timedelta(days=365),available=True,reason='Disponibilidad del entorno privado de navegador',created_by=operator)
         RoleAssignment.objects.create(service=service,user=agenda_user,role='scheduler',starts=timezone.localdate()-timedelta(days=1),ends=timezone.localdate()+timedelta(days=30),approved_by=operator)
 
     agenda_direction=User.objects.create_user('e2e_agenda_direction',password=os.environ['E2E_PASSWORD'])
@@ -338,3 +340,80 @@ if os.environ.get('E2E_STAFF_WORKSPACE')=='1':
     AppointmentRequest.objects.create(patient=patient,service=service,service_slug='odontologia',site_preference='indistinta',client_key=uuid.uuid4(),reason='Consulta general',availability='Tarde')
     no_role=User.objects.create_user('e2e_work_none',password=os.environ['E2E_PASSWORD'])
     SchoolMember.objects.create(user=no_role,school=service.school,account_type='collaborator')
+
+if os.environ.get('E2E_REQUEST_BOOKING') == '1':
+    from core.models import AgendaResource, AppointmentRequest, PatientProfile, Service, Site
+
+    service = Service.objects.get(name='Servicio de ensayo psicologia')
+    second_site = Site.objects.create(
+        campus=service.site.campus, name='Sede Pacífico de ensayo', timezone='America/Tijuana',
+    )
+    for name in ('Consultorio Pacífico A', 'Consultorio Pacífico B'):
+        resource = AgendaResource.objects.create(school=service.school, site=second_site, name=name, kind='room')
+        resource.services.add(service)
+    for channel, name in (('in_person', 'ELENA'), ('phone', 'LUCÍA')):
+        user = User.objects.create_user(f'e2e_booking_{channel}', first_name=name, last_name='ENSAYO')
+        patient = PatientProfile.objects.create(user=user, email_normalized=f'{channel}@example.invalid', phone='9991234567')
+        AppointmentRequest.objects.create(
+            patient=patient, service=service, service_slug=service.public_slug,
+            preferred_site=service.site, site_preference='indistinta', client_key=uuid.uuid4(),
+        )
+
+# Isolated Health academic roles, never executed by production startup.
+if os.environ.get('E2E_HEALTH_ROLES')=='1':
+    from core.management.commands.configure_health_units import PHYSIO
+    from core.academic import event as health_event
+    persons={}
+    for key in ['coordinator','advisor','intern','trainee']:
+        u=User.objects.create_user('e2e_health_'+key,password=os.environ['E2E_PASSWORD'],last_name='Ensayo',first_name=key)
+        persons[key]=u;InstitutionMember.objects.create(institution=si,user=u);SchoolMember.objects.create(school=health_school,user=u,account_type='student' if key in ['intern','trainee'] else 'collaborator')
+    unit=Service.objects.create(site=ssite,school=health_school,name=PHYSIO,confirmed=True)
+    cy=AcademicCycle.objects.create(institution=si,school=health_school,code='SALUD-ROLES',name='Ciclo Salud roles',starts=timezone.localdate()-timedelta(days=10),ends=timezone.localdate()+timedelta(days=10),created_by=hd)
+    for key,u in persons.items():
+        RoleAssignment.objects.create(user=u,service=unit,role='health_'+key,starts=cy.starts,ends=cy.ends,approved_by=hd)
+        if key in ['intern','trainee']:
+            st=AcademicStudent.objects.create(user=u,school=health_school,institution=si,enrollment='ENSAYO-'+key,program='Ensayo académico')
+            if key=='intern':
+                pl=AcademicPlacement.objects.create(student=st,cycle=cy,service=unit,supervisor=persons['advisor'],group='G1',starts=cy.starts,ends=cy.ends,created_by=hd)
+                pr=AcademicPractice.objects.create(placement=pl,client_key=uuid.uuid4(),title='Actividad de acompañamiento sintética',performed_on=timezone.localdate(),minutes=60,competency='Aprendizaje',evidence_reference='Bitácora de ensayo')
+                health_event(pr,u,'submitted')
+
+if os.environ.get('E2E_CLINICAL') == '1':
+    from django.contrib.sessions.backends.db import SessionStore
+    from django.core import signing
+    from core.clinical_devices import SALT
+    from core.models import CalendarPerson, CalendarSession, ClinicalDevice, ClinicalEstablishment, ClinicalGrant, ClinicalPolicy, MFADevice
+    school = School.objects.get(code='salud')
+    site = Site.objects.filter(campus__institution=school.institution).first()
+    clinical_service = Service.objects.create(site=site,school=school,name='Fisioterapia de ensayo',confirmed=True)
+    clinical_user = User.objects.create_user('e2e_clinical',password=os.environ['E2E_PASSWORD'])
+    clinical_approver = User.objects.create_user('e2e_clinical_approver',password=os.environ['E2E_PASSWORD'])
+    SchoolMember.objects.create(school=school,user=clinical_user,account_type='collaborator')
+    MFADevice.objects.create(user=clinical_user,enabled=True)
+    establishment = ClinicalEstablishment.objects.create(school=school,code='ensayo-clinico',name='Clínica de ensayo',address='Domicilio ficticio')
+    session = CalendarSession.objects.create(person=CalendarPerson.objects.create(school=school,
+        first_name='Alba',last_name='Sintética',no_contact=True,created_by=clinical_user),service=clinical_service,site=site,
+        starts=timezone.now()-timedelta(hours=2),ends=timezone.now()-timedelta(hours=1),status='attended',
+        origin='in_person',created_by=clinical_user)
+    rules={'signature':'supervised_pilot'}
+    if os.environ.get('E2E_CLINICAL_PAPER') == '1':
+        from core.clinical_access import LIVE_APPROVALS
+        rules={'signature':'paper_original','live_approvals':{key:'Acta sintética de ensayo' for key in LIVE_APPROVALS}}
+    policy = ClinicalPolicy.objects.create(establishment=establishment,service=clinical_service,site=site,
+        specialty='physiotherapy',version='ensayo-1',approved_by=clinical_approver,approved_at=timezone.now(),
+        enabled=True,coordination=True,rules=rules,
+        documents={key:{'version':'ensayo-1','text':'Documento de ensayo'} for key in ['rules','privacy','treatment','media']})
+    ClinicalGrant.objects.create(policy=policy,user=clinical_user,role='professional',starts=timezone.localdate(),
+        ends=timezone.localdate()+timedelta(days=1),approved_by=clinical_approver)
+    browser_session=SessionStore()
+    browser_session.update({'_auth_user_id':str(clinical_user.pk),'_auth_user_backend':'django.contrib.auth.backends.ModelBackend',
+        '_auth_user_hash':clinical_user.get_session_auth_hash(),'mfa_verified_at':timezone.now().timestamp(),'mfa_generation':0})
+    browser_session.save()
+    from pathlib import Path
+    import json
+    device = ClinicalDevice.objects.create(user=clinical_user,school=school,external_id='synthetic-device',
+        platform='android',ownership='personal',approved_by=clinical_approver)
+    proof = signing.dumps({'device':str(device.public_id),'user':clinical_user.pk,'school':school.pk},
+        key=os.environ['CLINICAL_DEVICE_PROOF_KEY'],salt=SALT)
+    Path(os.environ['E2E_CLINICAL_FIXTURE']).write_text(json.dumps({'session':browser_session.session_key,
+        'appointment':str(session.public_id),'proof':proof}))

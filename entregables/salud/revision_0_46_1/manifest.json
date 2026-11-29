@@ -1,0 +1,15 @@
+{
+  "version": "0.46.1",
+  "base": "0.46.0 publicada",
+  "production_changed": false,
+  "files": {
+    "backend/core/school_views.py": "64223d038359f7176ae7ff46359387a24a2d7cde96dc09db2d8674fdbc5a2de1",
+    "backend/core/agenda.py": "09812b974502072709b900f0183997491e14423ff50db69e5d88fc4373cbff8f",
+    "backend/core/test_health_programs.py": "b85e9aeb75230aa6448202ddc61e976d8d55824d4e1266ada0930fd5014ce1f0",
+    "frontend/app/escuelas/page.tsx": "8f68bef9365eed9adadd0ce06f37d67eda370d18f11e490b7e098a98b3c4b341",
+    "frontend/app/portal/data.ts": "4d105e3d5f74c15e044c9b6cea870086eb1df472c305a68b5c22a1a6c1b12fdc",
+    "frontend/e2e/health-programs.spec.ts": "a1e2114e2acd6d1c95cdef0d94f77acafbe6ec63197056770d984bb30cda1218",
+    "docs/SALUD_OBSERVACIONES_DIRECCION_0_46_1.md": "4172e8816e0112efec85d759fd06a3eba53706447993601ee8bce4916adfe172"
+  },
+  "validation": "Django/PostgreSQL aislados, OpenAPI, navegador escritorio/móvil y build de publicación aprobados"
+}

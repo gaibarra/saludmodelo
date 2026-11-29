@@ -45,7 +45,7 @@ class SchoolManagement(AcademicView):
     def get(self,request,pk):
         school=get_object_or_404(manageable(request.user),pk=pk)
         return Response({**item(school,request.user),'users':[{'id':m.user_id,'name':person_name(m.user)} for m in SchoolMember.objects.filter(school=school,user__is_active=True,user__patient_profile__isnull=True).select_related('user').order_by('user__last_name','user__first_name','user_id')],
-            'services':list(Service.objects.filter(school=school,archived_at__isnull=True).values('id','name','site_id','confirmed','etag')),
+            'services':list(Service.objects.filter(school=school,archived_at__isnull=True).values('id','name','site_id','confirmed','etag','kind')),
             'sites':list(Site.objects.filter(archived_at__isnull=True,campus__institution_id=school.institution_id).values('id','name'))})
 
 from .school_account_profile import ProfileInput, apply_profile
@@ -73,12 +73,33 @@ class SchoolUserCreate(AcademicView):
         if student:record(request.user,school.institution_id,'academic.student.created',student.pk,'Alta académica junto con cuenta escolar')
         return Response({'id':user.pk},status=201)
 
+class SchoolServiceInput(ServiceInput):
+    kind = serializers.ChoiceField(choices=['service', 'administration', 'academic'], default='service')
+    external_site = serializers.CharField(max_length=120, required=False)
+    site = serializers.IntegerField(min_value=1, required=False)
+
+    def validate(self, values):
+        if bool(values.get('site')) == bool(values.get('external_site')):
+            raise ValidationError('Seleccione una sede o escriba un nuevo espacio externo.')
+        if values.get('external_site') and values['kind'] != 'academic':
+            raise ValidationError('El nuevo espacio externo es para actividades académicas.')
+        return values
+
 class SchoolServiceCreate(AcademicView):
-    @extend_schema(request=ServiceInput,responses=OpenApiTypes.OBJECT)
+    @extend_schema(request=SchoolServiceInput,responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self,request,pk):
-        school=get_object_or_404(manageable(request.user),pk=pk);v=data(ServiceInput,request)
-        site=get_object_or_404(Site,archived_at__isnull=True,pk=v.pop('site'),campus__institution_id=school.institution_id)
+        school=get_object_or_404(manageable(request.user),pk=pk);v=data(SchoolServiceInput,request)
+        external=v.pop('external_site',None)
+        if external:
+            # Administrative grouping, not a claim that the external institution is a campus.
+            from .models import Campus
+            campus,_=Campus.objects.get_or_create(institution=school.institution,name='Espacios externos · '+school.name[:90])
+            site,_=Site.objects.get_or_create(campus=campus,name=external,archived_at__isnull=True)
+        else:
+            site=get_object_or_404(Site,archived_at__isnull=True,pk=v.pop('site'),campus__institution_id=school.institution_id)
+        if v['kind']=='academic' and school.code!='salud':
+            raise ValidationError('Esta captura académica corresponde a la Escuela de Salud.')
         service=Service.objects.create(school=school,site=site,**v)
         record(request.user,school.institution_id,'school.service.created',service.pk,'Alta pendiente de confirmación',service)
         return Response({'id':service.pk},status=201)

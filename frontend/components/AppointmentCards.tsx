@@ -1,5 +1,6 @@
 "use client";
 import { FormEvent, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { api } from "../lib/api";
 import { friendlyError } from "../lib/portal";
 import { statusName } from "../app/portal/data";
@@ -43,6 +44,7 @@ export type Appointment = {
   schedule_finished?: boolean;
   service_id: number | null;
   service_name: string;
+  preferred_site?: number | null;
   preferred_site_name: string;
   preferred_day: string | null;
   status: string;
@@ -133,6 +135,8 @@ export function AppointmentCard({
   const key = useRef<{ body: string; key: string } | null>(null);
   const p = row.proposals.at(-1);
   const workable = !staff || row.can_operate;
+  const canBook = staff && row.can_operate && row.service_id !== null &&
+    ["pending", "information"].includes(row.status);
   let choices = staff
     ? ["pending", "information", "proposed"].includes(row.status)
       ? [
@@ -368,16 +372,23 @@ export function AppointmentCard({
           </button>
         </p>
       )}
+      {canBook && (
+        <p>
+          <Link className="portal-button" href={`/calendario?solicitud=${row.id}`}>
+            Agendar y confirmar cita
+          </Link>
+        </p>
+      )}
       {workable && (choices.length > 0 || action) && (
         <form onSubmit={submit}>
           <fieldset
             disabled={busy}
             style={{ border: 0, padding: 0, margin: 0 }}
           >
-            {staff && row.status === "pending" && (
+            {canBook && (
               <p>
-                Primero propone fecha, hora y sede. La cita se confirma cuando
-                el usuario acepta desde su cuenta o por teléfono.
+                Si la persona está presente o al teléfono, puedes acordar el horario
+                y confirmar la cita en ese momento.
               </p>
             )}
             {staff &&

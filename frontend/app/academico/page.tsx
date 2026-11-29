@@ -23,6 +23,8 @@ type Options = {
     institution: number;
     name: string;
     can_manage: boolean;
+    can_coordinate?: boolean;
+    code?: string;
   }[];
   institutions: { id: number; name: string; can_manage: boolean }[];
   users: { id: number; institution: number; name: string; schools: number[] }[];
@@ -75,6 +77,8 @@ type Placement = {
   site_name: string;
   supervisor: number;
   supervisor_name: string;
+  supervisor_label?: string;
+  student_roles?: string[];
   group: string;
   starts: string;
   ends: string;
@@ -99,16 +103,27 @@ function Configuration({
   const managed = options.institutions.filter(
     (i) =>
       i.can_manage ||
-      options.schools.some((s) => s.institution === i.id && s.can_manage),
+      options.schools.some(
+        (s) => s.institution === i.id && (s.can_manage || s.can_coordinate),
+      ),
   );
   const [school, setSchool] = useState(
     String(
       options.schools.find(
-        (s) => s.can_manage && s.institution === managed[0]?.id,
+        (s) =>
+          (s.can_manage || s.can_coordinate) &&
+          s.institution === managed[0]?.id,
       )?.id || "",
     ),
   );
   const [institution, setInstitution] = useState(String(managed[0]?.id || ""));
+  const selected = options.schools.find((s) => s.id === Number(school));
+  const director =
+    selected?.can_manage ||
+    options.institutions.some(
+      (i) => i.id === Number(institution) && i.can_manage,
+    );
+  const advisor = selected?.code === "salud" ? "Asesor" : "Supervisor";
   const [accountReset, setAccountReset] = useState(0);
   const [service, setService] = useState("");
   const [error, setError] = useState("");
@@ -179,9 +194,9 @@ function Configuration({
       <h2>Organizar el ciclo académico</h2>
       <p>
         Las cuentas del alumno y del supervisor se crean en{" "}
-        <Link href="/escuelas">Administración de escuelas</Link>. El supervisor
-        necesita un nombramiento vigente como personal clínico o responsable del
-        servicio.
+        <Link href="/escuelas">Administración de escuelas</Link>. En Salud, el
+        Asesor requiere un nombramiento vigente para la unidad y el periodo de
+        la práctica.
       </p>
       <label>
         Institución para configurar
@@ -194,7 +209,8 @@ function Configuration({
               String(
                 options.schools.find(
                   (s) =>
-                    s.institution === Number(e.target.value) && s.can_manage,
+                    s.institution === Number(e.target.value) &&
+                    (s.can_manage || s.can_coordinate),
                 )?.id || "",
               ),
             );
@@ -223,7 +239,9 @@ function Configuration({
           ) && <option value="">Registros anteriores sin escuela</option>}
           {options.schools
             .filter(
-              (s) => s.institution === Number(institution) && s.can_manage,
+              (s) =>
+                s.institution === Number(institution) &&
+                (s.can_manage || s.can_coordinate),
             )
             .map((s) => (
               <option key={s.id} value={s.id}>
@@ -243,51 +261,55 @@ function Configuration({
         </p>
       )}
       <div className="academic-setup">
-        <form className="panel" onSubmit={(e) => save(e, "cycles")}>
-          <h3>Nuevo ciclo</h3>
-          <label>
-            Código del ciclo
-            <input name="code" required maxLength={60} />
-          </label>
-          <label>
-            Nombre del ciclo
-            <input name="name" required maxLength={160} />
-          </label>
-          <label>
-            Inicio del ciclo
-            <input name="starts" type="date" required />
-          </label>
-          <label>
-            Fin del ciclo
-            <input name="ends" type="date" required />
-          </label>
-          <button disabled={busy}>Crear ciclo</button>
-        </form>
-        <form className="panel" onSubmit={(e) => save(e, "students")}>
-          <h3>Registrar alumno</h3>
-          <StudentRegistrationFields
-            school={school}
-            key={`${institution}:${school}:${accountReset}`}
-            disabled={busy}
-            accounts={options.users.filter(
-              (u) =>
-                u.institution === Number(institution) &&
-                (!school || u.schools.includes(Number(school))) &&
-                !students.some((s) => s.user === u.id),
-            )}
-          />
-          <label>
-            Matrícula
-            <input name="enrollment" required maxLength={60} />
-          </label>
-          <label>
-            Programa académico
-            <input name="program" required maxLength={160} />
-          </label>
-          <button disabled={busy}>Registrar alumno</button>
-        </form>
+        {director && (
+          <>
+            <form className="panel" onSubmit={(e) => save(e, "cycles")}>
+              <h3>Nuevo ciclo</h3>
+              <label>
+                Código del ciclo
+                <input name="code" required maxLength={60} />
+              </label>
+              <label>
+                Nombre del ciclo
+                <input name="name" required maxLength={160} />
+              </label>
+              <label>
+                Inicio del ciclo
+                <input name="starts" type="date" required />
+              </label>
+              <label>
+                Fin del ciclo
+                <input name="ends" type="date" required />
+              </label>
+              <button disabled={busy}>Crear ciclo</button>
+            </form>
+            <form className="panel" onSubmit={(e) => save(e, "students")}>
+              <h3>Registrar alumno</h3>
+              <StudentRegistrationFields
+                school={school}
+                key={`${institution}:${school}:${accountReset}`}
+                disabled={busy}
+                accounts={options.users.filter(
+                  (u) =>
+                    u.institution === Number(institution) &&
+                    (!school || u.schools.includes(Number(school))) &&
+                    !students.some((s) => s.user === u.id),
+                )}
+              />
+              <label>
+                Matrícula
+                <input name="enrollment" required maxLength={60} />
+              </label>
+              <label>
+                Programa académico
+                <input name="program" required maxLength={160} />
+              </label>
+              <button disabled={busy}>Registrar alumno</button>
+            </form>
+          </>
+        )}
         <form className="panel" onSubmit={(e) => save(e, "placements")}>
-          <h3>Asignar rotación y supervisor</h3>
+          <h3>Asignar rotación y {advisor.toLowerCase()}</h3>
           <label>
             Alumno
             <select aria-label="Alumno" name="student" required defaultValue="">
@@ -357,16 +379,16 @@ function Configuration({
             </select>
           </label>
           <label>
-            Supervisor
+            {advisor}
             <select
-              aria-label="Supervisor"
+              aria-label={advisor}
               name="supervisor"
               required
               defaultValue=""
               key={service}
             >
               <option value="" disabled>
-                Seleccionar supervisor
+                Seleccionar {advisor.toLowerCase()}
               </option>
               {Array.from(
                 new Map(
@@ -548,7 +570,7 @@ export default function AcademicPage() {
   const mine = placements.filter((p) => p.can_submit);
   const managed =
     options?.institutions.some((i) => i.can_manage) ||
-    options?.schools.some((s) => s.can_manage);
+    options?.schools.some((s) => s.can_manage || s.can_coordinate);
   const visiblePlacements = placements.filter(
     (p) =>
       (!filters.school || p.school === Number(filters.school)) &&
@@ -833,7 +855,13 @@ export default function AcademicPage() {
                           <p>
                             {p.cycle_name} · {p.starts} a {p.ends}
                           </p>
-                          <p>Supervisor: {p.supervisor_name}</p>
+                          <p>
+                            {p.supervisor_label || "Supervisor"}:{" "}
+                            {p.supervisor_name}
+                            {p.student_roles?.length
+                              ? ` · ${p.student_roles.join(", ")}`
+                              : ""}
+                          </p>
                           <p>
                             Meta:{" "}
                             {p.target_minutes

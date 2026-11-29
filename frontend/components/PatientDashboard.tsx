@@ -9,6 +9,7 @@ import {
   loadPortalSession,
 } from "../lib/portal";
 import { Appointment, AppointmentCard } from "./AppointmentCards";
+import PatientCalendar, { CalendarLink } from "./PatientCalendar";
 import PasswordChange from "./PasswordChange";
 import ServiceRequestWizard from "./ServiceRequestWizard";
 import { statusName } from "../app/portal/data";
@@ -263,7 +264,12 @@ export default function PatientDashboard({
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
-      {view === "profile" && <ContactForm />}
+      {view === "profile" && (
+        <>
+          <ContactForm />
+          <CalendarLink />
+        </>
+      )}
       {/* Keep the wizard mounted when opening an existing request; drafts stay in memory only. */}
       {board && (
         <div hidden={view !== "new"}>
@@ -276,6 +282,7 @@ export default function PatientDashboard({
           />
         </div>
       )}
+      {view === "requests" && <PatientCalendar />}
       {view === "requests" && (
         <>
           {detail && (

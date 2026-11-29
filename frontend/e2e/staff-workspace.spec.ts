@@ -12,8 +12,10 @@ test('espacio laboral: pendientes, enlace directo, respuesta y menú de agenda',
  await expect(nav.getByRole('link',{name:'Caja',exact:true})).toHaveCount(0);
  await page.screenshot({path:'test-results/staff-home.png',fullPage:true});
  await page.getByRole('link',{name:'Revisar solicitud',exact:true}).click();
- await expect(page).toHaveURL(/request=/);
+ await expect(page).toHaveURL(/\/solicitudes-servicio\?request=[\da-f-]{36}$/);
  const card=page.locator('.portal-request');await expect(card).toHaveCount(1);
+ await page.reload();
+ await expect(card).toHaveCount(1);
  await card.getByRole('combobox',{name:/Acción/}).selectOption('request_information');
  await card.getByLabel('Motivo o mensaje').fill('Indique disponibilidad para la consulta.');
  await card.getByRole('button',{name:'Pedir información',exact:true}).click();
@@ -30,6 +32,9 @@ test('espacio laboral: sin funciones y errores no se presentan como vacío',asyn
  test.skip(process.env.E2E_STAFF_WORKSPACE!=='1');await login(page,'e2e_work_none');
  await expect(page.getByText('Aún no tienes funciones asignadas.',{exact:true})).toBeVisible();
  await expect(page.getByRole('navigation',{name:'Navegación de trabajo'}).getByRole('link')).toHaveCount(2);
+ await page.goto('/solicitudes-servicio?request=00000000-0000-4000-8000-000000000001');
+ await expect(page).toHaveURL(/\/personal\?seccion=pendientes/);
+ await expect(page.getByText('Aún no tienes funciones asignadas.',{exact:true})).toBeVisible();
  await page.route('**/api/v1/staff/workspace/?group=*',route=>route.abort());
  await page.reload();await expect(page.getByText('No pudimos cargar tus pendientes. Intenta de nuevo.',{exact:true})).toBeVisible();
  await expect(page.getByText('No tienes pendientes en este grupo.',{exact:true})).toHaveCount(0);

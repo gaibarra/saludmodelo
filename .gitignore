@@ -17,3 +17,6 @@ backend/vendor/ocr/packages/
 deploy/demo/runtime/
 deploy/demo/acme/.well-known/acme-challenge/*
 .next-demo/
+
+# Local presentation tooling (reproducible dependencies, not deliverables)
+.tools/

@@ -137,3 +137,7 @@ La aceptación debe demostrar que se puede reconstruir una atención completa de
 - Análisis de características del listado de Dentalink aportado por el usuario: referencia funcional para estos objetivos, no fuente de datos clínicos ni compromiso de reproducir todos sus módulos.
 
 Ya existen bases de permisos, administración escolar, seguimiento académico y caja en efectivo. La implementación futura deberá aprovecharlas y comprobar su adecuación a cada objetivo, evitando duplicar módulos o declarar completo el alcance odontológico por concluir un incremento administrativo.
+
+## Avance administrativo — calendario 0.47.0 (20/11/2026)
+
+Publicado con autorización el 20/11/2026, pendiente de validación institucional: calendario por servicio, citas asistidas telefónicas/presenciales sin exigir cuenta digital, series revisables, disponibilidad real, aceptación explícita, reprogramación y trazabilidad. Aporta parcialmente a ODO-OBJ-11, ODO-OBJ-12 y ODO-OBJ-13; no modifica sus criterios de logro ni completa el expediente. Piloto previsto en Salud/Fisioterapia; la aplicación en Odontología requiere responsables, recursos y horarios propios. No hay sincronización con Outlook ni mensajería externa. Evidencias y pendientes se mantienen en [Calendario inclusivo](../../docs/CALENDARIO_ASISTIDO_0_47_0.md), [Decisiones](../../docs/DECISIONES.md) y [Backlog](../../docs/BACKLOG.md).

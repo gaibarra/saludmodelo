@@ -7,6 +7,7 @@ ALLOWED_HOSTS=os.getenv('ALLOWED_HOSTS','localhost,127.0.0.1,testserver').split(
 INSTALLED_APPS=['django.contrib.auth','django.contrib.contenttypes','django.contrib.sessions','rest_framework','drf_spectacular','core']
 MIDDLEWARE=['django.middleware.security.SecurityMiddleware','django.contrib.sessions.middleware.SessionMiddleware','django.middleware.common.CommonMiddleware','django.middleware.csrf.CsrfViewMiddleware','django.contrib.auth.middleware.AuthenticationMiddleware']
 ROOT_URLCONF='config.urls'
+TEMPLATES=[{'BACKEND':'django.template.backends.django.DjangoTemplates','APP_DIRS':True}]
 DATABASES={'default':{'ENGINE':'django.db.backends.postgresql','NAME':os.getenv('PGDATABASE','salud_modelo'),'USER':os.getenv('PGUSER','salud_modelo'),'PASSWORD':os.getenv('PGPASSWORD',''),'HOST':os.getenv('PGHOST','127.0.0.1'),'PORT':os.getenv('PGPORT','5432')}}
 DEFAULT_AUTO_FIELD='django.db.models.BigAutoField'
 USE_TZ=True
@@ -25,7 +26,7 @@ FILE_UPLOAD_DIRECTORY_PERMISSIONS=0o700
 FILE_UPLOAD_MAX_MEMORY_SIZE=1024*1024
 DATA_UPLOAD_MAX_MEMORY_SIZE=12*1024*1024
 REST_FRAMEWORK={'DEFAULT_AUTHENTICATION_CLASSES':['core.authentication.MFASessionAuthentication'],'DEFAULT_PERMISSION_CLASSES':['rest_framework.permissions.IsAuthenticated'],'DEFAULT_SCHEMA_CLASS':'drf_spectacular.openapi.AutoSchema','DEFAULT_PAGINATION_CLASS':'rest_framework.pagination.PageNumberPagination','PAGE_SIZE':50,'DEFAULT_THROTTLE_CLASSES':['rest_framework.throttling.UserRateThrottle'],'DEFAULT_THROTTLE_RATES':{'user':'120/min','anon':'10/min'}}
-SPECTACULAR_SETTINGS={'TITLE':'Salud Modelo','VERSION':'0.35.0','ENUM_NAME_OVERRIDES':{'AIActionEnum':['suggest','explain','interview','extract','review','contradictions','report'],'AIProviderEnum':['openai','deepseek'],'ComplianceDecisionEnum':['approved','returned'],'PatientSitePreferenceEnum':['casita','cholul','indistinta']}}
+SPECTACULAR_SETTINGS={'TITLE':'Salud Modelo','VERSION':'0.35.0','ENUM_NAME_OVERRIDES':{'CalendarChannelEnum':['phone','in_person','account'],'AssistedChannelEnum':['phone','in_person'],'AIActionEnum':['suggest','explain','interview','extract','review','contradictions','report'],'AIProviderEnum':['openai','deepseek'],'ComplianceDecisionEnum':['approved','returned'],'PatientSitePreferenceEnum':['casita','cholul','indistinta'],'ClinicalTernaryEnum':['yes','no','unknown']}}
 
 DATABASES['default']['TEST']={'CHARSET':'UTF8','TEMPLATE':'template0'}
 
@@ -60,3 +61,15 @@ MFA_DEMO_PASSWORD_ONLY=os.getenv('MFA_DEMO_PASSWORD_ONLY','0')=='1'
 
 # Explicitly authorized persistent-registration pilot; reversible, off by default.
 MFA_PASSWORD_ONLY_PILOT=os.getenv('MFA_PASSWORD_ONLY_PILOT','0')=='1'
+
+# Emergency appointment-only containment; never restores old data.
+AGENDA_READ_ONLY=os.getenv('AGENDA_READ_ONLY','0')=='1'
+
+# Clinical environments are enabled separately from the appointment pilot.
+CLINICAL_ENABLED=os.getenv('CLINICAL_ENABLED','0')=='1'
+CLINICAL_REAL_CASES_ENABLED=os.getenv('CLINICAL_REAL_CASES_ENABLED','0')=='1'
+CLINICAL_STORAGE=Path(os.getenv('CLINICAL_STORAGE',str(MEDIA_ROOT/'clinical')))
+CLINICAL_STORAGE_KEY=os.getenv('CLINICAL_STORAGE_KEY','')
+CLINICAL_DEVICE_PROOF_KEY=os.getenv('CLINICAL_DEVICE_PROOF_KEY','')
+CLINICAL_DEVICE_GATEWAY_KEY=os.getenv('CLINICAL_DEVICE_GATEWAY_KEY','')
+CLINICAL_SCAN_TMP=os.getenv('CLINICAL_SCAN_TMP','/dev/shm')

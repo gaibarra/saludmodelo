@@ -22,6 +22,7 @@ from .workflow import Conflict
 from .school_access import owned,managed_schools,shared_schools,can_manage_academic,require_academic,require_owner
 from .models import School,SchoolMember
 from .academic_cycle import lock_open, changed
+from .health_academic import services as health_services, coordinates, supervisor_services, student_roles
 
 SUPERVISE={'clinical','manager'}
 FIELDS=('title','performed_on','minutes','competency','evidence_reference','activity_reference')
@@ -33,14 +34,15 @@ def placements(user):
     return AcademicPlacement.objects.filter(
         owned(user,'cycle__',read=True) |
         Q(student__user=user) |
-        Q(supervisor=user,service_id__in=scopes(user,SUPERVISE))
+        Q(supervisor=user,service_id__in=supervisor_services(user)) |
+        Q(service_id__in=health_services(user,'health_coordinator'))
     ).select_related('student__user','cycle','service__site__campus','supervisor').distinct()
 
 def is_manager(user,placement):
-    return can_manage_academic(user,placement.cycle)
+    return can_manage_academic(user,placement.cycle) or coordinates(user,placement.service)
 
 def can_review(user,p):
-    return p.supervisor_id==user.pk and p.student.user_id!=user.pk and not p.revoked_at and not p.cycle.closed_at and p.service_id in scopes(user,SUPERVISE)
+    return p.supervisor_id==user.pk and p.student.user_id!=user.pk and not p.revoked_at and not p.cycle.closed_at and p.service_id in supervisor_services(user)
 
 def practice_item(p,user):
     row={field:getattr(p,field) for field in FIELDS}
@@ -51,7 +53,7 @@ def practice_item(p,user):
         supervisor_name=person_name(p.placement.supervisor),
         can_resubmit=p.placement.student.user_id==user.pk and not p.placement.revoked_at and not p.placement.cycle.closed_at and p.status=='returned',
         can_review=can_review(user,p.placement) and p.status=='submitted',
-        can_void=not p.placement.cycle.closed_at and p.status!='void' and p.placement.student.user_id!=user.pk and (can_review(user,p.placement) or is_manager(user,p.placement)))
+        can_void=not p.placement.cycle.closed_at and p.status!='void' and p.placement.student.user_id!=user.pk and (can_review(user,p.placement) or can_manage_academic(user,p.placement.cycle)))
     return row
 
 def snapshot(p):
@@ -67,7 +69,9 @@ def placement_item(p,user):
         'supervisor_name':person_name(p.supervisor),'group':p.group,'starts':p.starts,'ends':p.ends,
         'target_minutes':p.target_minutes,'revoked_at':p.revoked_at,'revocation_reason':p.revocation_reason,
         'can_submit':p.student.user_id==user.pk and not p.revoked_at and p.service.confirmed and not p.cycle.closed_at,
-        'can_manage':is_manager(user,p) and not p.cycle.closed_at}
+        'can_manage':is_manager(user,p) and not p.cycle.closed_at,
+        'student_roles':student_roles(p.student.user,p.service_id),
+        'supervisor_label':'Asesor' if p.cycle.school and p.cycle.school.code=='salud' else 'Supervisor'}
 
 class AcademicPage(PageNumberPagination):
     page_size=50
@@ -170,14 +174,17 @@ class AcademicOptions(AcademicView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self,request):
         managed=list(managed_institutions(request.user));schools=list(managed_schools(request.user))
+        coordinated=health_services(request.user,'health_coordinator')
+        coordinate_schools=list(coordinated.values_list('school_id',flat=True))
+        visible_schools=list(set(schools+coordinate_schools))
         visible=placements(request.user)
-        institutions=Institution.objects.filter(Q(pk__in=managed)|Q(pk__in=School.objects.filter(pk__in=schools).values('institution_id'))|Q(pk__in=visible.values('student__institution_id'))|Q(pk__in=AcademicStudent.objects.filter(user=request.user).values('institution_id'))).distinct()
-        members=InstitutionMember.objects.filter(Q(institution_id__in=managed)|Q(user_id__in=SchoolMember.objects.filter(school_id__in=schools).values('user_id'),institution_id__in=School.objects.filter(pk__in=schools).values('institution_id')),user__is_active=True,user__patient_profile__isnull=True).select_related('user').distinct()
-        services=Service.objects.filter(Q(site__campus__institution_id__in=managed)|Q(school_id__in=schools),confirmed=True,archived_at__isnull=True).select_related('site__campus')
-        supervisors=RoleAssignment.objects.filter(service__in=services,role__in=SUPERVISE,revoked_at__isnull=True,user__is_active=True).select_related('user')
-        school_rows=School.objects.filter(Q(institution_id__in=managed)|Q(pk__in=schools)|Q(pk__in=shared_schools(request.user))).distinct()
+        institutions=Institution.objects.filter(Q(pk__in=managed)|Q(pk__in=School.objects.filter(pk__in=visible_schools).values('institution_id'))|Q(pk__in=visible.values('student__institution_id'))|Q(pk__in=AcademicStudent.objects.filter(user=request.user).values('institution_id'))).distinct()
+        members=InstitutionMember.objects.filter(Q(institution_id__in=managed)|Q(user_id__in=SchoolMember.objects.filter(school_id__in=schools).values('user_id'),institution_id__in=School.objects.filter(pk__in=visible_schools).values('institution_id')),user__is_active=True,user__patient_profile__isnull=True).select_related('user').distinct()
+        services=Service.objects.filter(Q(site__campus__institution_id__in=managed)|Q(school_id__in=schools)|Q(pk__in=coordinated),confirmed=True,archived_at__isnull=True).select_related('site__campus')
+        supervisors=RoleAssignment.objects.filter(service__in=services,role__in=SUPERVISE|{'health_advisor'},revoked_at__isnull=True,user__is_active=True).select_related('user')
+        school_rows=School.objects.filter(Q(institution_id__in=managed)|Q(pk__in=visible_schools)|Q(pk__in=shared_schools(request.user))).distinct()
         return Response({'institutions':[{'id':i.pk,'name':i.name,'can_manage':i.pk in managed} for i in institutions],
-            'schools':[{'id':s.pk,'institution':s.institution_id,'name':s.name,'can_manage':s.pk in schools or s.institution_id in managed} for s in school_rows],
+            'schools':[{'id':s.pk,'institution':s.institution_id,'name':s.name,'can_manage':s.pk in schools or s.institution_id in managed,'can_coordinate':s.pk in coordinate_schools,'code':s.code} for s in school_rows],
             'users':[{'id':m.user_id,'institution':m.institution_id,'schools':list(SchoolMember.objects.filter(user=m.user,school__in=school_rows).values_list('school_id',flat=True)),'name':person_name(m.user)} for m in members],
             'services':[{'id':s.pk,'institution':s.site.campus.institution_id,'school':s.school_id,'name':s.name,'site_name':s.site.name} for s in services],
             'supervisors':[{'id':a.user_id,'service':a.service_id,'name':person_name(a.user),'starts':a.starts,'ends':a.ends} for a in supervisors]})
@@ -185,7 +192,7 @@ class AcademicOptions(AcademicView):
 class AcademicCycles(AcademicView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self,request):
-        qs=AcademicCycle.objects.filter(owned(request.user,read=True)|Q(pk__in=placements(request.user).values('cycle_id'))).distinct().order_by('-starts','-id')
+        qs=AcademicCycle.objects.filter(owned(request.user,read=True)|Q(pk__in=placements(request.user).values('cycle_id'))|Q(school_id__in=health_services(request.user,'health_coordinator').values('school_id'))).distinct().order_by('-starts','-id')
         return self.page(request,qs,lambda c:{'id':c.pk,'institution':c.institution_id,'code':c.code,'name':c.name,'starts':c.starts,'ends':c.ends,'revision':c.revision,'closed_at':c.closed_at,'closed_report':c.closed_report_id,'school':c.school_id,'school_name':c.school.name if c.school_id else 'Sin clasificar','can_manage':can_manage_academic(request.user,c)})
     @extend_schema(request=CycleInput,responses=OpenApiTypes.OBJECT)
     @transaction.atomic
@@ -201,7 +208,7 @@ class AcademicCycles(AcademicView):
 class AcademicStudents(AcademicView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self,request):
-        qs=AcademicStudent.objects.filter(owned(request.user,read=True)|Q(user=request.user)|Q(pk__in=placements(request.user).values('student_id'))).select_related('user').distinct().order_by('enrollment','id')
+        qs=AcademicStudent.objects.filter(owned(request.user,read=True)|Q(user=request.user)|Q(pk__in=placements(request.user).values('student_id'))|Q(school_id__in=health_services(request.user,'health_coordinator').values('school_id'))).select_related('user').distinct().order_by('enrollment','id')
         return self.page(request,qs,lambda s:{'id':s.pk,'institution':s.institution_id,'user':s.user_id,'name':person_name(s.user),'enrollment':s.enrollment,'program':s.program,'school':s.school_id})
     @extend_schema(request=StudentInput,responses=OpenApiTypes.OBJECT)
     @transaction.atomic
@@ -241,14 +248,15 @@ class AcademicPlacements(AcademicView):
     @transaction.atomic
     def post(self,request):
         v=data(PlacementInput,request)
-        student=get_object_or_404(AcademicStudent.objects.filter(owned(request.user)),pk=v['student'],user__is_active=True)
+        student=get_object_or_404(AcademicStudent.objects.filter(owned(request.user)|Q(school_id__in=health_services(request.user,'health_coordinator').values('school_id'))),pk=v['student'],user__is_active=True)
         cycle=get_object_or_404(AcademicCycle,pk=v['cycle'],institution_id=student.institution_id,school_id=student.school_id)
         cycle=lock_open(cycle.pk)
         AcademicStudent.objects.select_for_update().get(pk=student.pk)
         service=get_object_or_404(Service.objects.select_for_update(),pk=v['service'],confirmed=True,archived_at__isnull=True,site__campus__institution_id=student.institution_id,school_id=cycle.school_id)
+        if not can_manage_academic(request.user,cycle) and not coordinates(request.user,service):raise PermissionDenied('Sólo puede organizar prácticas de su ámbito asignado.')
         if not cycle.starts<=v['starts']<=v['ends']<=cycle.ends:raise ValidationError('La rotación debe quedar dentro de las fechas del ciclo.')
         if v['supervisor']==student.user_id:raise ValidationError('El alumno no puede ser su propio supervisor.')
-        if not RoleAssignment.objects.filter(user_id=v['supervisor'],user__is_active=True,service=service,role__in=SUPERVISE,revoked_at__isnull=True,starts__lte=v['starts'],ends__gte=v['ends']).exists():raise ValidationError('El supervisor requiere un nombramiento clínico o responsable del servicio que cubra toda la rotación.')
+        if not RoleAssignment.objects.filter(user_id=v['supervisor'],user__is_active=True,service=service,role__in=SUPERVISE|({'health_advisor'} if service.school and service.school.code=='salud' else set()),revoked_at__isnull=True,starts__lte=v['starts'],ends__gte=v['ends']).filter(Q(substitutes__isnull=True)|Q(substitutes__revoked_at__isnull=True,substitutes__user__is_active=True,substitutes__starts__lte=v['starts'],substitutes__ends__gte=v['ends'])).exists():raise ValidationError('El Asesor requiere nombramiento vigente que cubra toda la rotación.' if service.school and service.school.code=='salud' else 'El supervisor requiere un nombramiento clínico o responsable del servicio que cubra toda la rotación.')
         if AcademicPlacement.objects.filter(student=student,service=service,revoked_at__isnull=True,starts__lte=v['ends'],ends__gte=v['starts']).exists():raise ValidationError('El alumno ya tiene una rotación activa en ese servicio para esas fechas.')
         p=AcademicPlacement.objects.create(student=student,cycle=cycle,service=service,supervisor_id=v['supervisor'],group=v['group'],starts=v['starts'],ends=v['ends'],target_minutes=v.get('target_minutes'),created_by=request.user)
         changed(cycle)
@@ -261,7 +269,7 @@ class AcademicPlacementRevoke(AcademicView):
     def post(self,request,pk):
         v=data(AcademicReasonInput,request)
         p=get_object_or_404(placements(request.user),pk=pk)
-        require_academic(request.user,p.cycle)
+        if not is_manager(request.user,p):raise PermissionDenied('No puede modificar esta rotación.')
         cycle=lock_open(p.cycle_id)
         AcademicStudent.objects.select_for_update().get(pk=p.student_id)
         p=AcademicPlacement.objects.select_for_update().get(pk=pk)
@@ -333,7 +341,7 @@ class AcademicReview(AcademicView):
         Service.objects.select_for_update().get(pk=row.placement.service_id)
         row=AcademicPractice.objects.select_for_update().get(pk=pk);p=row.placement
         if p.student.user_id==request.user.pk:raise PermissionDenied('Un alumno no puede validar o anular su propia práctica.')
-        if not can_review(request.user,p) and not (v['action']=='void' and is_manager(request.user,p)):raise PermissionDenied('Requiere el supervisor asignado con nombramiento vigente.')
+        if not can_review(request.user,p) and not (v['action']=='void' and can_manage_academic(request.user,p.cycle)):raise PermissionDenied('Requiere el supervisor asignado con nombramiento vigente.')
         if row.etag!=v['version']:raise Conflict()
         if row.status=='void' or (v['action']!='void' and row.status!='submitted'):raise ValidationError('La práctica ya no está pendiente de esta revisión.')
         row.status={'validate':'validated','return':'returned','void':'void'}[v['action']];row.etag+=1;row.save()

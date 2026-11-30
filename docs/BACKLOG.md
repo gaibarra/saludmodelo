@@ -308,3 +308,15 @@ Actualización operativa 20/11/2026: Fisioterapia tiene registrados en su recurs
 ### 0.49.3 — Lectura de citas en el calendario
 
 - Publicada con autorización el 29/11/2026. Se comprobó por HTTPS la entrega de la interfaz y, con una cita sintética en el navegador, el contraste y la ampliación con ratón y teclado. Queda pendiente la evaluación institucional. [Redeploy 0.49.3](../deploy/demo/REDEPLOY_0_49_3.md)
+
+### 0.49.4 — Colores de citas y consultas
+
+- Publicada con autorización el 30/11/2026. Se comprobó por HTTPS la paleta del calendario, la bandeja del personal y Mis consultas con datos sintéticos en el navegador. Queda pendiente la evaluación institucional. [Redeploy 0.49.4](../deploy/demo/REDEPLOY_0_49_4.md)
+
+### 0.50.0 — Recuperar contraseña del portal
+
+- Publicada con autorización el 30/11/2026 con la migración 0063. Se verificaron por HTTPS el portal, la agenda y el estado desactivado de la recuperación. Quedan pendientes la configuración institucional del remitente y soporte, y la prueba de entrega al buzón autorizado. [Redeploy 0.50.0](../deploy/demo/REDEPLOY_0_50_0.md)
+
+### 0.50.1 — Enlace para recuperar contraseña
+
+- Publicada con autorización el 30/11/2026. Se verificó por HTTPS el enlace en escritorio y móvil. La habilitación del envío se gestiona con los pendientes de 0.50.0. [Redeploy 0.50.1](../deploy/demo/REDEPLOY_0_50_1.md)

@@ -1,0 +1,54 @@
+.status-tone-green {
+  --status-bg: #dcfce7;
+  --status-text: #14532d;
+  --status-border: #15803d;
+}
+.status-tone-amber {
+  --status-bg: #fff4ce;
+  --status-text: #713f12;
+  --status-border: #a16207;
+}
+.status-tone-blue {
+  --status-bg: #dbeafe;
+  --status-text: #1e3a8a;
+  --status-border: #1d4ed8;
+}
+.status-tone-orange {
+  --status-bg: #ffedd5;
+  --status-text: #7c2d12;
+  --status-border: #c2410c;
+}
+.status-tone-red {
+  --status-bg: #fee2e2;
+  --status-text: #7f1d1d;
+  --status-border: #b91c1c;
+}
+.status-tone-slate {
+  --status-bg: #e2e8f0;
+  --status-text: #334155;
+  --status-border: #475569;
+}
+.status-tone-gray {
+  --status-bg: #f3f4f6;
+  --status-text: #374151;
+  --status-border: #64748b;
+}
+.status-tone-purple {
+  --status-bg: #f3e8ff;
+  --status-text: #581c87;
+  --status-border: #7e22ce;
+}
+.status-badge {
+  display: inline-block;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  padding: 2px 7px;
+  border: 1px solid var(--status-border);
+  border-radius: 7px;
+  background: var(--status-bg);
+  color: var(--status-text);
+  font-size: max(12px, 0.875em);
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}

@@ -28,6 +28,7 @@ from .admin_serializers import StrictSerializer
 from .models import AppointmentRequest,PatientProfile,Service,Site,RoleAssignment,AuditEvent
 from .workflow import Conflict
 from .institutional_services import published_services,public_item
+from .patient_password_reset import normalize_email, recovery_enabled
 
 PUBLIC_SERVICES=(
     ('odontologia','Odontología','Prevención y atención dental'),
@@ -112,7 +113,7 @@ class PatientRegister(APIView):
     def post(self,request):
         enabled()
         data=RegisterInput(data=request.data);data.is_valid(raise_exception=True);v=data.validated_data
-        email=v['email'].strip().casefold()
+        email=normalize_email(v['email'])
         try:validate_password(v['password'])
         except DjangoValidationError as error:raise ValidationError({'password':error.messages})
         User=get_user_model()
@@ -133,13 +134,15 @@ class PatientSession(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self,request):
         profile=PatientProfile.objects.filter(user=request.user,user__is_active=True).first() if request.user.is_authenticated and settings.PATIENT_PORTAL_ENABLED else None
-        return Response({'enabled':settings.PATIENT_PORTAL_ENABLED,'authenticated':bool(profile),'name':person_name(profile.user) if profile else '', 'email':profile.email_normalized if profile else '', 'csrf':get_token(request)})
+        reset_enabled=recovery_enabled()
+        return Response({'enabled':settings.PATIENT_PORTAL_ENABLED,'authenticated':bool(profile),'name':person_name(profile.user) if profile else '', 'email':profile.email_normalized if profile else '', 'csrf':get_token(request),
+                         'password_reset_enabled':reset_enabled,'password_reset_support_url':settings.PATIENT_PASSWORD_RESET_SUPPORT_URL if reset_enabled else ''})
     @extend_schema(request=LoginInput,responses=OpenApiTypes.OBJECT)
     @method_decorator(csrf_protect)
     def post(self,request):
         enabled()
         data=LoginInput(data=request.data);data.is_valid(raise_exception=True);v=data.validated_data
-        profile=PatientProfile.objects.select_related('user').filter(email_normalized=v['email'].strip().casefold(),user__is_active=True).first()
+        profile=PatientProfile.objects.select_related('user').filter(email_normalized=normalize_email(v['email']),user__is_active=True).first()
         user=authenticate(request,username=profile.user.username,password=v['password']) if profile else None
         if not user:return Response({'detail':'Correo o contraseña incorrectos.'},status=400)
         login(request,user)

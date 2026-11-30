@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api, listApi } from "../lib/api";
+import StatusBadge, { consultationTone } from "./StatusBadge";
 type Consultation = {
   id: number;
   original: string;
@@ -207,7 +208,9 @@ function Thread({
       <h4>{item.question}</h4>
       <p>{item.original}</p>
       <p>
-        {item.service_name} · {states[item.state]} · Fecha esperada: {item.due}
+        {item.service_name} ·{" "}
+        <StatusBadge tone={consultationTone(item.state)}>{states[item.state] || item.state}</StatusBadge>
+        {" "}· Fecha esperada: {item.due}
       </p>
       <p>
         {item.opened_by_name} → {item.assigned_to_name}

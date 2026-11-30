@@ -170,13 +170,17 @@
 .cal-main .cal-hidden-now {
   display: none;
 }
-.cal-main .fc-event {
+.cal-main .fc-event:not(.fc-list-event) {
   white-space: normal;
   border-radius: 5px;
   cursor: pointer;
-  border: 1px solid #2d698d;
-  background: #e2f0f7;
-  color: #123a52;
+  border: 1px solid var(--status-border, #64748b);
+  background: var(--status-bg, #f3f4f6);
+  color: var(--status-text, #374151);
+}
+.cal-main .fc-daygrid-event .fc-daygrid-event-dot,
+.cal-main .fc-list-event .fc-list-event-dot {
+  border-color: var(--status-border, #64748b);
 }
 .cal-main .fc-event .fc-event-main {
   color: inherit;
@@ -224,40 +228,16 @@
   color: inherit;
   font-size: 18px;
 }
-.cal-main .cal-state-held {
-  background: #fff5d7;
-  color: #73580b;
-  border: 1px dashed #ad8a29;
-}
-.cal-main .cal-state-blocked {
-  background: #e9e3f2;
-  border-color: #75618c;
-  color: #3f2f55;
-}
-.cal-main .cal-state-attended {
-  background: #def2e8;
-  border-color: #44815e;
-  color: #21523a;
-}
-.cal-main .cal-state-cancelled,
-.cal-main .cal-state-released {
-  background: #eee;
-  color: #68727a;
-  text-decoration: line-through;
-  border-color: #bbb;
-}
-.cal-main .cal-state-absent,
-.cal-main .cal-state-expired {
-  background: #fff0eb;
-  color: #8c3c28;
-  border-color: #bb745d;
+.cal-main .fc-event.cal-state-held:not(.fc-list-event) {
+  border-style: dashed;
 }
 .cal-legend {
   display: flex;
-  gap: 20px;
+  gap: 6px 8px;
   flex-wrap: wrap;
-  font-size: 12px;
   margin-top: 18px;
+  padding: 0;
+  list-style: none;
 }
 .cal-drawer {
   position: fixed;

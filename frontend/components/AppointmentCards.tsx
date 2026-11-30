@@ -4,6 +4,7 @@ import Link from "next/link";
 import { api } from "../lib/api";
 import { friendlyError } from "../lib/portal";
 import { statusName } from "../app/portal/data";
+import StatusBadge, { appointmentTone } from "./StatusBadge";
 export type Resource = {
   id: number;
   name: string;
@@ -263,7 +264,11 @@ export function AppointmentCard({
       {row.schedule_finished && (
         <p>Horario concluido; asistencia pendiente de registrar.</p>
       )}
-      <strong>{statusName[row.status] || row.status}</strong>
+      <strong>
+        {staff ? (
+          <StatusBadge tone={appointmentTone(row.status)}>{statusName[row.status] || row.status}</StatusBadge>
+        ) : statusName[row.status] || row.status}
+      </strong>
       {staff && (
         <p>
           {row.patient_name}
@@ -345,7 +350,11 @@ export function AppointmentCard({
               timeZone: proposal.timezone,
             })}{" "}
             · {proposal.site_name} ·{" "}
-            {proposalNames[proposal.status] || proposal.status}
+            {staff ? (
+              <StatusBadge tone={appointmentTone(proposal.status)}>
+                {proposalNames[proposal.status] || proposal.status}
+              </StatusBadge>
+            ) : proposalNames[proposal.status] || proposal.status}
             {proposal.previous
               ? ` · Sustituye propuesta ${proposal.previous}`
               : ""}

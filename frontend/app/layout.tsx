@@ -1,4 +1,5 @@
 import "./globals.css";
+import "./status-colors.css";
 import StudentAccessBoundary from "../components/StudentAccessBoundary";
 import "../components/institutional-brand.css";
 import InstitutionalMasthead from "../components/InstitutionalMasthead";

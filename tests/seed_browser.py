@@ -67,6 +67,13 @@ doc=EvidenceDocument(answer=answer,revision=revision,original_name='Evidencia si
 doc.file.save('matrix-synthetic.txt',ContentFile(raw),save=True)
 EvidenceReview.objects.create(document=doc,reviewer=cr,decision='accepted',rationale='Revisión sintética',valid_until=timezone.localdate()+timedelta(days=30))
 
+if os.environ.get('E2E_CONSULTATION_COLORS') == '1':
+    from uuid import uuid4
+    from core.consultations import open_request
+
+    open_request(ca, instance.pk, cr.pk, 'Consulta sintética sobre la reserva de un recurso',
+                 timezone.localdate() + timedelta(days=2), uuid4())
+
 # Task/plan scenario isolated from both earlier institutions.
 ti=Institution.objects.create(name='Institución sintética de seguimiento')
 ts=Service.objects.create(site=Site.objects.create(campus=Campus.objects.create(institution=ti,name='Campus seguimiento'),name='Sede seguimiento'),name='Servicio seguimiento sintético',confirmed=True)

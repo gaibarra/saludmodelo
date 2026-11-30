@@ -44,3 +44,5 @@ Las citas y solicitudes de cada escuela permanecen separadas. La agenda no enví
 - Si ya hay una cita o propuesta vigente, agenda debe resolverla antes de guardar el bloqueo. Para liberar el intervalo, Dirección abre el bloqueo y pulsa **Retirar bloqueo**. El personal de agenda ve el horario bloqueado. El motivo se muestra a quien puede administrar el recurso.
 
 Pasa el ratón sobre una cita o un bloqueo para ver la tarjeta ampliada con el nombre, el horario y el estado. Con el teclado, usa Tab para enfocar la tarjeta y Escape para cerrar la ampliación. Pulsa la tarjeta para abrir el detalle.
+
+Desde 0.49.4, la leyenda del calendario identifica los colores por estado. Las citas confirmadas usan verde en el calendario, en la ampliación y en la bandeja de solicitudes. En **Mis consultas**, la etiqueta pasa de ámbar a azul al responder y a verde al resolver.

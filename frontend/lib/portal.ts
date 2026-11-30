@@ -49,6 +49,8 @@ export type PortalSession = {
   name: string;
   email: string;
   csrf: string;
+  password_reset_enabled?: boolean;
+  password_reset_support_url?: string;
 };
 
 // Share the initial session request: competing anonymous CSRF cookies must not

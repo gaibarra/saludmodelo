@@ -64,7 +64,7 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
       .click();
     await expect(
       card.getByText("Información pendiente", { exact: true }),
-    ).toBeVisible();
+    ).toHaveCSS("background-color", "rgb(255, 237, 213)");
     await page.reload();
     await showOwn();
     const own = page.locator(".portal-detail .portal-request");
@@ -92,7 +92,7 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
         .click();
       await expect(
         card.getByText("Propuesta pendiente de aceptación", { exact: true }),
-      ).toBeVisible();
+      ).toHaveCSS("background-color", "rgb(255, 244, 206)");
     }
     await propose();
     await page.reload();
@@ -149,10 +149,14 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
         exact: true,
       })
       .click();
-    await expect(card.getByText("Confirmada", { exact: true })).toBeVisible();
+    await expect(card.getByText("Confirmada", { exact: true }))
+      .toHaveCSS("background-color", "rgb(220, 252, 231)");
     await expect(
       card.getByRole("button", { name: "Confirmar aceptación por teléfono" }),
     ).toHaveCount(0);
+    await card.getByText("Historial de solicitudes y citas", { exact: true }).click();
+    await expect(card.getByText("Aceptada", { exact: true }))
+      .toHaveCSS("background-color", "rgb(220, 252, 231)");
     await page.reload();
     await showOwn("Próximas citas");
     await expect(own).toContainText("Aceptación: por teléfono");

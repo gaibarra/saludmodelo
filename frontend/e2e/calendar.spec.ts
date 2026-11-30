@@ -10,6 +10,23 @@ test("calendario operativo: horarios de atención, día completo y bloqueos", as
   await expect(page.getByRole("link", { name: "Cambiar contraseña", exact: true })).toBeVisible();
   await page.goto("/calendario");
 
+  const legend = page.getByRole("list", { name: "Estados del calendario" }).locator(".status-badge");
+  await expect(legend).toHaveCount(8);
+  const contrast = await legend.evaluateAll((badges) => {
+      function luminance(color: string) {
+        const weights = [0.2126, 0.7152, 0.0722];
+        return color.match(/\d+/g)!.map(Number).slice(0, 3)
+          .map((channel) => channel / 255)
+          .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+          .reduce((sum, value, index) => sum + value * weights[index], 0);
+      }
+      return badges.map((badge) => {
+        const { backgroundColor, color } = getComputedStyle(badge);
+        return (luminance(backgroundColor) + 0.05) / (luminance(color) + 0.05);
+      });
+    });
+  expect(Math.min(...contrast)).toBeGreaterThanOrEqual(4.5);
+
   const lanes = (time: string) => page.locator(`.fc-timegrid-slot-lane[data-time="${time}:00"]`);
   await expect(lanes("08:00")).toBeVisible();
   await expect(lanes("00:00")).toHaveCount(0);
@@ -83,6 +100,12 @@ test("calendario asistido: la sala sugiere y agenda confirma en una acción", as
     const desk = await context.newPage();
     await login(desk, "e2e_agenda_salud");
     await desk.getByRole("link", { name: "Atención y agenda", exact: true }).click();
+    const today = DateTime.now().setZone("America/Merida").toISODate()!;
+    await desk.getByLabel("Ir a fecha").fill(today);
+    const attended = desk.locator(".fc-event").filter({
+      has: desk.getByRole("button", { name: "SALA EVA, Asistió", exact: true }),
+    });
+    await expect(attended).toHaveCSS("background-color", "rgb(219, 234, 254)");
     await desk.getByRole("button", { name: /SALA EVA.*Siguiente cita/ }).click();
     const panel = desk.getByRole("dialog", { name: "Siguiente cita" });
     await expect(panel.getByLabel("Inicio", { exact: true })).toHaveValue(slot);
@@ -272,7 +295,9 @@ test("calendario asistido: persona sin cuenta, serie y gestión por teléfono", 
   await panel.getByRole("button", { name: "Cerrar panel ×" }).click();
   await page.getByLabel("Ir a fecha").fill(date.toISODate()!);
   const appointment = page.getByRole("button", { name: "PÉREZ ENSAYO MARÍA, Confirmada" }).first();
-  await expect(appointment.locator("strong")).toHaveCSS("color", "rgb(18, 58, 82)");
+  await expect(appointment.locator("strong")).toHaveCSS("color", "rgb(20, 83, 45)");
+  const gridAppointment = page.locator(".fc-event").filter({ has: appointment }).first();
+  await expect(gridAppointment).toHaveCSS("background-color", "rgb(220, 252, 231)");
   const originalSize = await appointment.evaluate((event) => [event.clientWidth, event.clientHeight]);
   await appointment.hover();
   const enlarged = page.locator(".cal-event-preview");
@@ -280,6 +305,8 @@ test("calendario asistido: persona sin cuenta, serie y gestión por teléfono", 
   await expect(enlarged.locator("strong")).toHaveText("PÉREZ ENSAYO MARÍA");
   await expect(enlarged.locator("strong")).toHaveCSS("font-size", "18px");
   await expect(enlarged).toContainText("10:00 – 10:45");
+  await expect(enlarged.getByText("Confirmada", { exact: true }))
+    .toHaveCSS("background-color", "rgb(220, 252, 231)");
   expect(await appointment.evaluate((event) => [event.clientWidth, event.clientHeight])).toEqual(originalSize);
   const bounds = (await enlarged.boundingBox())!;
   const viewport = page.viewportSize()!;
@@ -299,6 +326,7 @@ test("calendario asistido: persona sin cuenta, serie y gestión por teléfono", 
 
   await page.getByLabel("Vista de calendario").selectOption("dayGridMonth");
   await page.getByLabel("Ir a fecha").fill(date.toISODate()!);
+  await expect(gridAppointment).toHaveCSS("background-color", "rgb(220, 252, 231)");
   await page.getByText("PÉREZ ENSAYO MARÍA", { exact: false }).first().click();
   await expect(
     panel.getByRole("heading", { name: "PÉREZ ENSAYO MARÍA" }),
@@ -317,6 +345,8 @@ test("calendario asistido: persona sin cuenta, serie y gestión por teléfono", 
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Vista de calendario").selectOption("listWeek");
+  await expect(appointment.getByText("Confirmada", { exact: true }))
+    .toHaveCSS("background-color", "rgb(220, 252, 231)");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

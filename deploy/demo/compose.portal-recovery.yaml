@@ -1,0 +1,39 @@
+name: salud-modelo-demo-recovery
+services:
+  mailer:
+    image: "${PORTAL_PASSWORD_MAILER_IMAGE:?Indique la imagen aprobada de Salud Modelo}"
+    env_file: "${PORTAL_PASSWORD_MAILER_ENV_FILE:-./runtime/portal-recovery-mailer.env}"
+    environment:
+      PGHOST: /pgsocket
+    command:
+      - /bin/sh
+      - -c
+      - |
+        trap 'exit 0' TERM INT
+        while true; do
+          python manage.py process_patient_password_mail
+          sleep 20 & wait $$!
+        done
+    volumes:
+      - socket:/pgsocket:ro
+    networks:
+      - mail
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+networks:
+  mail: {}
+volumes:
+  socket:
+    external: true
+    name: salud-modelo-demo_socket

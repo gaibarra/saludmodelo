@@ -17,6 +17,7 @@ import { friendlyError } from "../lib/portal";
 import "../app/calendario/calendar.css";
 import { appointmentOrder, AppointmentOrderFields, coordinationPath, OtherServices, suggest, SuggestedSlot } from "./clinical/Coordination";
 import type { Appointment } from "./AppointmentCards";
+import StatusBadge, { appointmentTone, type StatusTone } from "./StatusBadge";
 type Person = {
   id: number;
   name: string;
@@ -80,7 +81,9 @@ type EventPreview = {
   anchor: HTMLElement;
   title: string;
   time: string;
-  summary: string;
+  status: string;
+  tone: StatusTone;
+  detail?: string;
   site?: string;
 };
 type Board = {
@@ -112,7 +115,9 @@ const names: Record<string, string> = {
   absent: "No asistió",
   expired: "Propuesta vencida",
   released: "Liberada",
+  blocked: "Bloqueado",
 };
+const legendStatuses = ["confirmed", "held", "review", "attended", "absent", "expired", "cancelled", "blocked"];
 const actions: Record<string, string> = {
   created: "Cita registrada",
   accept: "Aceptación registrada",
@@ -186,7 +191,10 @@ function EventPreviewCard({
       onPointerEnter={hold} onPointerLeave={release}>
       <strong>{preview.title}</strong>
       <span>{preview.time}</span>
-      <span>{preview.summary}</span>
+      <span>
+        <StatusBadge tone={preview.tone}>{preview.status}</StatusBadge>
+        {preview.detail && ` · ${preview.detail}`}
+      </span>
       {preview.site && <span>{preview.site}</span>}
     </div>,
     document.body,
@@ -362,7 +370,7 @@ export default function CalendarWorkspace() {
       title: entry.title,
       start: entry.starts,
       end: entry.ends,
-      classNames: ["cal-state-" + entry.status],
+      classNames: [`cal-state-${entry.status}`, `status-tone-${appointmentTone(entry.status)}`],
       editable: entry.can_operate && entry.status === "confirmed" &&
         DateTime.fromISO(entry.starts) > DateTime.now(),
       extendedProps: { entry },
@@ -375,7 +383,7 @@ export default function CalendarWorkspace() {
       title: block.reason || "Horario bloqueado",
       start: block.starts,
       end: block.ends,
-      classNames: ["cal-state-blocked"],
+      classNames: ["cal-state-blocked", `status-tone-${appointmentTone("blocked")}`],
       editable: false,
       extendedProps: { block },
     })),
@@ -777,14 +785,16 @@ export default function CalendarWorkspace() {
               const item = entry || block;
               if (!item) return null;
               const blockResource = block && displayResources.find((r) => r.id === block.resource_id);
-              const status = entry ? names[entry.status] || entry.status : "Bloqueado";
+              const key = entry?.status ?? "blocked";
+              const status = names[key] || key;
+              const tone = appointmentTone(key);
               const detail = entry?.origin ? channels[entry.origin] : blockResource?.name;
               const time = eventTime(item.starts, item.ends, zone);
               const summary = [status, detail].filter(Boolean).join(" · ");
               function show(anchor: HTMLElement) {
                 holdPreview();
                 setPreview({
-                  anchor, title: a.event.title, time, summary,
+                  anchor, title: a.event.title, time, status, tone, detail,
                   site: entry?.site_name || blockResource?.site_name,
                 });
               }
@@ -814,16 +824,25 @@ export default function CalendarWorkspace() {
                 >
                   {a.timeText && <span className="cal-event-time">{a.timeText}</span>}
                   <strong>{a.event.title}</strong>
-                  <small>{summary}</small>
+                  <small>
+                    {a.view.type.startsWith("list") ? (
+                      <StatusBadge tone={tone}>{status}</StatusBadge>
+                    ) : status}
+                    {detail && ` · ${detail}`}
+                  </small>
                 </div>
               );
             }}
           />
-          <div className="cal-legend">
-            <span>● Confirmada</span>
-            <span>◌ Propuesta: aún no es cita</span>
-            <span>✓ Asistencia registrada</span>
-          </div>
+          <ul className="cal-legend" aria-label="Estados del calendario">
+            {legendStatuses.map((status) => (
+              <li key={status}>
+                <StatusBadge tone={appointmentTone(status)}>
+                  {status === "cancelled" ? "Cancelada o liberada" : names[status]}
+                </StatusBadge>
+              </li>
+            ))}
+          </ul>
         </section>
         {drawerOpen && (
           <aside
@@ -1838,7 +1857,7 @@ function SessionDetail({
     <>
       <h2>{entry.title}</h2>
       <p>
-        <strong>{names[entry.status] || entry.status}</strong> ·{" "}
+        <StatusBadge tone={appointmentTone(entry.status)}>{names[entry.status] || entry.status}</StatusBadge> ·{" "}
         {entry.service_name}
       </p>
       <p>
@@ -2062,7 +2081,7 @@ function SessionDetail({
                     {DateTime.fromISO(s.starts)
                       .setZone(actualZone)
                       .toFormat("dd/MM HH:mm")}{" "}
-                    · {names[s.status]}
+                    · <StatusBadge tone={appointmentTone(s.status)}>{names[s.status] || s.status}</StatusBadge>
                   </li>
                 ))}
             </ul>

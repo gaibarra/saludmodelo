@@ -3,6 +3,7 @@ from datetime import date
 from django.conf import settings
 from django.db import models
 from django.db.models import Q,F
+from django.utils import timezone
 
 class Institution(models.Model):
     name=models.CharField(max_length=200)
@@ -787,6 +788,35 @@ class PatientProfile(models.Model):
     email_normalized=models.EmailField(max_length=254,unique=True)
     phone=models.CharField(max_length=20)
     created_at=models.DateTimeField(auto_now_add=True)
+
+class PatientPasswordResetLimit(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    expires_at = models.DateTimeField(db_index=True)
+    count = models.PositiveSmallIntegerField(default=0)
+
+
+class PatientPasswordMail(models.Model):
+    RESET = 'reset'
+    CHANGED = 'changed'
+    PENDING = 'pending'
+    SENT = 'sent'
+    SKIPPED = 'skipped'
+    FAILED = 'failed'
+
+    kind = models.CharField(max_length=8, choices=[(RESET, 'Restablecimiento'), (CHANGED, 'Aviso')])
+    encrypted_address = models.BinaryField(blank=True, default=bytes, editable=False)
+    status = models.CharField(max_length=8, default=PENDING, choices=[
+        (PENDING, 'Pendiente'), (SENT, 'Entregado a SMTP'), (SKIPPED, 'Descartado'), (FAILED, 'Fallido'),
+    ])
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    available_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+    claim = models.UUIDField(null=True, editable=False)
+
+    class Meta:
+        indexes = [models.Index(fields=['status', 'available_at'], name='patient_password_mail_queue')]
+
 
 class AppointmentRequest(models.Model):
     service=models.ForeignKey(Service,null=True,on_delete=models.PROTECT)

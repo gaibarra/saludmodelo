@@ -1,26 +1,23 @@
 "use client";
 import { FormEvent, Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import PatientDashboard from "../../../components/PatientDashboard";
 import {
   friendlyError,
   loadPortalSession,
   invalidatePortalSession,
+  type PortalSession,
 } from "../../../lib/portal";
 import { api, setCsrf } from "../../../lib/api";
-type Session = {
-  enabled: boolean;
-  authenticated: boolean;
-  name: string;
-  email: string;
-  csrf: string;
-};
 function AccountContent() {
   const search = useSearchParams();
   const initial = search.get("servicio") || "";
-  const [session, setSession] = useState<Session>();
+  const [session, setSession] = useState<PortalSession>();
 
-  const [mode, setMode] = useState<"login" | "register">("register");
+  const [mode, setMode] = useState<"login" | "register">(
+    search.get("modo") === "ingresar" ? "login" : "register",
+  );
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,7 +50,7 @@ function AccountContent() {
               password: f.get("password"),
             }
           : { email: f.get("email"), password: f.get("password") };
-      const s = await api<Session>(path, "POST", payload);
+      const s = await api<PortalSession>(path, "POST", payload);
       setCsrf(s.csrf);
       invalidatePortalSession();
       await refresh();
@@ -161,6 +158,9 @@ function AccountContent() {
                 {mode === "register" ? "Crear cuenta" : "Ingresar"}
               </button>
             </form>
+            {mode === "login" && (
+              <p><Link href="/portal/cuenta/recuperar">¿Olvidaste tu contraseña?</Link></p>
+            )}
             <button
               type="button"
               onClick={() =>

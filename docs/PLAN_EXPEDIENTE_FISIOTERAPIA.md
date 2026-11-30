@@ -28,7 +28,7 @@ El escaneo trae una fecha de alta en la ficha, pero el cierre ambulatorio requie
 
 ## 2. Reglamento operativo por sede
 
-La página 13 identifica a la Unidad de Servicios Comunitarios y presenta turnos de lunes a viernes de **09:00–13:00 y 15:00–19:00**. El proyecto registra para el recurso de **Campus Mérida** de lunes a viernes **08:00–13:00 y 16:00–20:00**, hora de Mérida. El encabezado permite plantear que son ámbitos distintos. Dirección debe confirmar sede, horario, texto oficial, vigencia y aplicación de las reglas. La agenda mostrará y aplicará la versión que corresponda a la sede. [Reglamento, p. 13](../Fisioterapia.pdf#page=13) · [Registro del horario de Campus Mérida](DECISIONES.md)
+La página 13 identifica a la Unidad de Servicios Comunitarios y presenta turnos de lunes a viernes de **09:00–13:00 y 15:00–19:00**. Desde el 30/11/2026, la agenda de **Campus Mérida** registra de lunes a viernes **08:00–12:00 y 15:00–19:00**, hora de Mérida. El encabezado permite plantear que son ámbitos distintos. Dirección debe confirmar la sede, el texto, la vigencia y la aplicación del reglamento del piloto clínico. [Reglamento, p. 13](../Fisioterapia.pdf#page=13) · [Registro del horario de Campus Mérida](DECISIONES.md)
 
 | Regla del PDF | Aplicación propuesta |
 | --- | --- |

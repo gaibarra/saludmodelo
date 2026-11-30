@@ -320,3 +320,7 @@ Actualización operativa 20/11/2026: Fisioterapia tiene registrados en su recurs
 ### 0.50.1 — Enlace para recuperar contraseña
 
 - Publicada con autorización el 30/11/2026. Se verificó por HTTPS el enlace en escritorio y móvil. La habilitación del envío se gestiona con los pendientes de 0.50.0. [Redeploy 0.50.1](../deploy/demo/REDEPLOY_0_50_1.md)
+
+### Horario operativo de Fisioterapia en Campus Mérida
+
+- Desde el 30/11/2026, el Consultorio de Fisioterapia 1 recibe citas de lunes a viernes de 08:00 a 12:00 y de 15:00 a 19:00, hora de Mérida. Verificados el horario publicado en Salud Modelo y su aplicación a nuevas reservas. Las dos reservas vigentes caben en los nuevos turnos. Pendiente la actualización del directorio externo de la Universidad, que sigue mostrando el horario anterior. [Decisión 298](DECISIONES.md) · [Ficha pública](https://plansaludmodelo.online/portal/servicios/fisioterapia)

@@ -6,7 +6,7 @@
 
 ## Apertura de los primeros casos
 
-Usar las citas y el recurso de Fisioterapia del Campus Mérida, cotejados en el entorno que se autorice. La bitácora del proyecto registra lunes a viernes 08:00–13:00 y 16:00–20:00, hora de Mérida. El reglamento del escaneo se identifica con la Unidad de Servicios Comunitarios y muestra otro horario. Al cargar la política usar el reglamento y el horario aprobados para el Campus Mérida. La función preexistente de gestión de servicio de Gladys y el nombramiento de agenda de Luis se mantienen como antecedentes separados de las funciones clínicas. [Decisiones institucionales](DECISIONES.md) · [Plan de integración](PLAN_EXPEDIENTE_FISIOTERAPIA.md)
+Usar las citas y el recurso de Fisioterapia del Campus Mérida, cotejados en el entorno que se autorice. Desde el 30/11/2026, la agenda y el directorio de Salud Modelo registran lunes a viernes de 08:00 a 12:00 y de 15:00 a 19:00, hora de Mérida. El reglamento del escaneo se identifica con la Unidad de Servicios Comunitarios y muestra otro horario. Al cargar la política usar el reglamento y el horario aprobados para el Campus Mérida. La función preexistente de gestión de servicio de Gladys y el nombramiento de agenda de Luis se mantienen como antecedentes separados de las funciones clínicas. [Decisiones institucionales](DECISIONES.md) · [Plan de integración](PLAN_EXPEDIENTE_FISIOTERAPIA.md)
 
 | Evidencia para configurar | Dato requerido para Campus Mérida |
 | --- | --- |

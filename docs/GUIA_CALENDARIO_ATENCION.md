@@ -1,6 +1,6 @@
 # Agenda de atención: primeros pasos
 
-Versión 0.47.0 publicada. Fisioterapia ya tiene horarios registrados: lunes a viernes de 08:00 a 13:00 y de 16:00 a 20:00, hora de Mérida, según la página oficial de servicios consultada el 20/11/2026. Los demás recursos requieren su configuración propia.
+Desde el 30/11/2026, el Consultorio de Fisioterapia 1 de Campus Mérida atiende de lunes a viernes de **08:00 a 12:00 y de 15:00 a 19:00**, hora de Mérida. El directorio público de Salud Modelo y la disponibilidad de agenda usan ese horario. Los demás recursos requieren su configuración propia. [Ficha pública de Fisioterapia](https://plansaludmodelo.online/portal/servicios/fisioterapia)
 
 ## Antes de comenzar
 

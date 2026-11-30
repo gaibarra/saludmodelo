@@ -27,7 +27,7 @@ def coordinated():
 
 def occupancy(person, start, end, *, exclude=None, legacy=None):
     now = timezone.now()
-    sessions = CalendarSession.objects.filter(person=person,service__school_id=person.school_id, starts__lt=end, ends__gt=start).exclude(pk=exclude)
+    sessions = CalendarSession.objects.filter(person_id=person.pk,service__school_id=person.school_id, starts__lt=end, ends__gt=start).exclude(pk=exclude)
     sessions = sessions.filter(Q(status='confirmed') | Q(status='held', expires_at__gt=now))
     rows = [{**item, 'identifier': str(item['public_id']), 'legacy': False}
         for item in sessions.values('public_id','service_id','site_id','starts','ends','status')]

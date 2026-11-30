@@ -36,7 +36,8 @@
   font-weight: 600;
 }
 .cal-header > button,
-.cal-drawer form > button:last-child {
+.cal-drawer form > button:last-child,
+.cal-request-dialog form > button:last-child {
   background: #087d82;
   color: white;
   border-color: #087d82;
@@ -93,7 +94,11 @@
   align-items: center;
   line-height: 1.5;
 }
-.cal-check input {
+.cal-shell input[type="checkbox"] {
+  display: inline-block;
+  width: auto;
+  margin: 0;
+  padding: 0;
   flex-shrink: 0;
 }
 .cal-sidebar h2 {
@@ -146,6 +151,25 @@
 .cal-main .fc-toolbar-title {
   font-size: 22px;
 }
+/* Keep the time grid's row coordinates while collapsing gaps between shifts. */
+.cal-main .fc-timegrid-slots tr:has(.cal-inactive-slot) > td {
+  height: 0;
+  padding: 0;
+  border-block: 0;
+  visibility: hidden;
+}
+.cal-main .fc-timegrid-slots tr:has(.cal-inactive-slot) > td::before {
+  content: none;
+}
+.cal-main .fc-timegrid-slots tr:has(.cal-inactive-slot) .fc-timegrid-slot-label-frame {
+  display: none;
+}
+.cal-empty-hours {
+  color: #486470;
+}
+.cal-main .cal-hidden-now {
+  display: none;
+}
 .cal-main .fc-event {
   white-space: normal;
   border-radius: 5px;
@@ -154,20 +178,61 @@
   background: #e2f0f7;
   color: #123a52;
 }
-.cal-event {
-  padding: 3px 5px;
-  overflow: hidden;
+.cal-main .fc-event .fc-event-main {
+  color: inherit;
 }
-.cal-event b,
+.cal-event {
+  box-sizing: border-box;
+  max-height: 100%;
+  padding: 4px 6px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.cal-event strong,
+.cal-event-time,
 .cal-event small {
   display: block;
-  font-size: 11px;
-  line-height: 1.5;
+  color: inherit;
+  font-size: 12px;
+}
+.cal-event strong {
+  font-size: 13px;
+}
+.cal-event:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.cal-event-preview {
+  position: fixed;
+  z-index: 35;
+  visibility: hidden;
+  display: grid;
+  gap: 5px;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 24px));
+  padding: 14px 16px;
+  border: 1px solid #2d698d;
+  border-radius: 8px;
+  background: #fff;
+  color: #123a52;
+  box-shadow: 0 8px 24px #09274736;
+  font: 15px/1.4 Arial, sans-serif;
+  overflow-wrap: anywhere;
+}
+.cal-event-preview strong {
+  color: inherit;
+  font-size: 18px;
 }
 .cal-main .cal-state-held {
   background: #fff5d7;
   color: #73580b;
   border: 1px dashed #ad8a29;
+}
+.cal-main .cal-state-blocked {
+  background: #e9e3f2;
+  border-color: #75618c;
+  color: #3f2f55;
 }
 .cal-main .cal-state-attended {
   background: #def2e8;
@@ -211,7 +276,66 @@
 .cal-drawer h2 {
   margin-top: 22px;
 }
-.cal-drawer fieldset {
+.cal-request-dialog {
+  width: min(620px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  margin: auto;
+  padding: 20px;
+  border: 1px solid #b6cecf;
+  border-radius: 14px;
+  background: #fff;
+  color: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 18px 55px #09274740;
+}
+.cal-request-dialog::backdrop {
+  background: #09274780;
+}
+.cal-request-dialog > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cal-booking-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.cal-shell .cal-booking-actions button[value="confirm"] {
+  color: white;
+  background: #087d82;
+  border-color: #087d82;
+}
+.cal-request-dialog h2 {
+  margin: 8px 0;
+}
+.cal-request-summary {
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: #edf6f5;
+  overflow-wrap: anywhere;
+}
+.cal-request-summary p {
+  margin: 0 0 8px;
+}
+.cal-request-summary dl {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr);
+  gap: 6px 12px;
+  margin: 0;
+}
+.cal-request-summary dt {
+  font-weight: 600;
+}
+.cal-request-summary dd {
+  margin: 0;
+}
+.cal-drawer fieldset,
+.cal-request-dialog fieldset {
   border: 1px solid #d4e3e4;
   border-radius: 10px;
   padding: 12px;

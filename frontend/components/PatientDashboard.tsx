@@ -238,7 +238,7 @@ export default function PatientDashboard({
       <nav className="portal-account-nav" aria-label="Mi cuenta">
         {[
           ["requests", "Mis solicitudes y citas"],
-          ["new", "Solicitar servicios"],
+          ["new", "Solicitar cita"],
           ["profile", "Mis datos y contraseña"],
         ].map(([key, title]) => (
           <button

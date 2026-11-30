@@ -309,6 +309,17 @@ if os.environ.get('E2E_PORTAL_PILOT')=='1':
     InstitutionMember.objects.create(institution=institution,user=agenda_direction)
     SchoolMandate.objects.create(school=school,user=agenda_direction,approved_by=operator,starts=timezone.localdate()-timedelta(days=1),ends=timezone.localdate()+timedelta(days=30),rationale='Dirección para agenda aislada')
 
+    if os.environ.get('E2E_CALENDAR_BLOCKS') == '1':
+        from datetime import time
+        from core.models import ResourceOpening
+
+        ResourceException.objects.filter(resource=resource, available=True).delete()
+        for weekday in range(7):
+            for start, end in [(8, 12), (16, 20)]:
+                ResourceOpening.objects.create(
+                    resource=resource, weekday=weekday, starts=time(start), ends=time(end),
+                )
+
 # Searchable student-account acceptance data exists only in the guarded temporary DB.
 if os.environ.get('E2E_ACCOUNT_PICKER')=='1':
     for username,first,last,school in [('picker_z','Zoé','Zapata Pérez',dental_school),('picker_a','Ána María','Álvarez López',dental_school),('picker_health','Beatriz','Barrera Salud',health_school)]:
@@ -357,7 +368,24 @@ if os.environ.get('E2E_REQUEST_BOOKING') == '1':
         AppointmentRequest.objects.create(
             patient=patient, service=service, service_slug=service.public_slug,
             preferred_site=service.site, site_preference='indistinta', client_key=uuid.uuid4(),
+            preferred_day='2020-01-15' if channel == 'phone' else None,
+            preferred_time='16:30' if channel == 'phone' else None,
+            availability='Después de las 16:00' if channel == 'phone' else '',
+            reason='Consulta de seguimiento de ensayo' if channel == 'phone' else '',
         )
+
+    from core.models import CalendarPerson, CalendarRoomGrant, CalendarSession
+
+    therapist = User.objects.create_user('e2e_room_therapist', password=os.environ['E2E_PASSWORD'])
+    SchoolMember.objects.create(school=service.school, user=therapist)
+    CalendarRoomGrant.objects.create(user=therapist, service=service, site=service.site,
+        starts=timezone.localdate(), ends=timezone.localdate()+timedelta(days=1), approved_by=operator)
+    room_patient = CalendarPerson.objects.create(school=service.school, first_name='EVA', last_name='SALA',
+        no_contact=True, created_by=operator)
+    visit = CalendarSession.objects.create(person=room_patient, service=service, site=service.site,
+        starts=timezone.now(), ends=timezone.now()+timedelta(hours=1), status='attended',
+        origin='in_person', created_by=operator)
+    visit.resources.add(service.agenda_resources.get(name='Recurso psicologia'))
 
 # Isolated Health academic roles, never executed by production startup.
 if os.environ.get('E2E_HEALTH_ROLES')=='1':

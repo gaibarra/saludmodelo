@@ -1,21 +1,10 @@
 "use client";
+
 import { FormEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { api } from "../lib/api";
 import { friendlyError, RealService } from "../lib/portal";
-type Draft = {
-  site: string;
-  day: string;
-  reason: string;
-  availability: string;
-};
-type Outcome = { id?: string; error?: string };
-const empty = (): Draft => ({
-  site: "",
-  day: "",
-  reason: "",
-  availability: "",
-});
+
 export default function ServiceRequestWizard({
   catalogue,
   initial,
@@ -29,305 +18,119 @@ export default function ServiceRequestWizard({
   onSaved: () => Promise<void>;
   onOpen: (id: string) => void;
 }) {
-  const matching = catalogue.filter((s) => s.area === initial);
-  const [selected, setSelected] = useState<number[]>(
-    matching.length === 1 &&
-      matching[0].request_enabled &&
-      !open.some((r) => r.service_id === matching[0].id)
-      ? [matching[0].id]
-      : [],
-  );
-  const [drafts, setDrafts] = useState<Record<number, Draft>>({});
-  const [outcomes, setOutcomes] = useState<Record<number, Outcome>>({});
-  const [review, setReview] = useState(false),
-    [busy, setBusy] = useState(false),
-    [query, setQuery] = useState(""),
-    [notice, setNotice] = useState("");
-  const keys = useRef<Record<number, { body: string; key: string }>>({});
+  const matching = catalogue.filter((service) => service.area === initial);
+  const [serviceId, setServiceId] = useState(matching.length === 1 ? String(matching[0].id) : "");
+  const [day, setDay] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+  const key = useRef<{ body: string; id: string } | null>(null);
   const running = useRef(false);
-  const fold = (v: string) =>
-    v
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase();
-  const chosen = catalogue.filter((s) => selected.includes(s.id));
-  function change(id: number, field: keyof Draft, value: string) {
-    setDrafts((old) => ({
-      ...old,
-      [id]: { ...(old[id] || empty()), [field]: value },
-    }));
-    setOutcomes((old) => ({ ...old, [id]: {} }));
-  }
-  async function send() {
-    if (running.current) return;
+  const service = catalogue.find((item) => String(item.id) === serviceId);
+  const existing = open.find((item) => item.service_id === service?.id);
+
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (running.current || !service?.request_enabled || existing || saved) return;
+    const fields = new FormData(event.currentTarget);
+    const payload = {
+      service_id: service.id,
+      preferred_site: Number(fields.get("site")) || null,
+      preferred_day: day || null,
+      preferred_time: day ? fields.get("time") || null : null,
+      reason: String(fields.get("reason") || "").trim(),
+    };
+    const body = JSON.stringify(payload);
+    if (key.current?.body !== body) key.current = { body, id: crypto.randomUUID() };
     running.current = true;
     setBusy(true);
-    setNotice("");
+    setError("");
     try {
-      for (const service of chosen) {
-        if (outcomes[service.id]?.id) continue;
-        const d = drafts[service.id] || empty();
-        const payload = {
-          service_id: service.id,
-          preferred_site: d.site ? Number(d.site) : null,
-          preferred_day: d.day || null,
-          reason: d.reason,
-          availability: d.availability,
-        };
-        const body = JSON.stringify(payload);
-        if (keys.current[service.id]?.body !== body)
-          keys.current[service.id] = { body, key: crypto.randomUUID() };
-        try {
-          const result = await api<{ id: string }>(
-            "public/appointments/",
-            "POST",
-            { ...payload, client_key: keys.current[service.id].key },
-          );
-          setOutcomes((old) => ({ ...old, [service.id]: { id: result.id } }));
-        } catch (e) {
-          setOutcomes((old) => ({
-            ...old,
-            [service.id]: { error: friendlyError(e) },
-          }));
-        }
-      }
+      const result = await api<{ id: string }>("public/appointments/", "POST", {
+        ...payload, client_key: key.current.id,
+      });
+      setSaved(result.id);
       try {
         await onSaved();
       } catch {
-        setNotice(
-          "El resultado de cada envío aparece abajo. No vuelvas a enviar los que ya se guardaron; actualiza Mis solicitudes.",
-        );
+        setError("La solicitud quedó guardada. Puedes abrirla desde este formulario.");
       }
+    } catch (failure) {
+      setError(friendlyError(failure));
     } finally {
       running.current = false;
       setBusy(false);
     }
   }
-  function reset() {
-    setSelected([]);
-    setDrafts({});
-    setOutcomes({});
-    setReview(false);
-    keys.current = {};
-    setNotice("");
-  }
+
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Merida" }).format(new Date());
   return (
     <section className="portal-box" aria-labelledby="request-heading">
-      <h2 id="request-heading">Solicitar servicios</h2>
-      <p>
-        Puedes elegir varios. Cada servicio revisará su propia solicitud. Crear
-        tu cuenta o enviar una solicitud no confirma una cita.
-      </p>
-      {!review ? (
-        <form
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            setReview(true);
-          }}
-        >
-          <fieldset disabled={busy}>
-            <legend>1. Elige los servicios</legend>
-            <label>
-              Buscar servicio
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
-            {[...new Set(catalogue.map((s) => s.school_name))].map((school) => (
-              <section key={school}>
-                <h3>{school}</h3>
-                {catalogue
-                  .filter(
-                    (s) =>
-                      s.school_name === school &&
-                      fold(s.name).includes(fold(query)),
-                  )
-                  .map((s) => {
-                    const existing = open.find((r) => r.service_id === s.id);
-                    return (
-                      <div className="portal-service-choice" key={s.id}>
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={selected.includes(s.id)}
-                            disabled={
-                              (!s.request_enabled || !!existing) &&
-                              !selected.includes(s.id)
-                            }
-                            onChange={(e) => {
-                              setSelected((v) =>
-                                e.target.checked
-                                  ? [...v, s.id]
-                                  : v.filter((id) => id !== s.id),
-                              );
-                              setDrafts((v) => ({ ...v, [s.id]: empty() }));
-                              setOutcomes((v) => ({ ...v, [s.id]: {} }));
-                            }}
-                          />
-                          {s.name}
-                        </label>
-                        {existing ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpen(existing.public_id)}
-                          >
-                            Ver mi solicitud
-                          </button>
-                        ) : !s.request_enabled ? (
-                          <p>
-                            Aún no recibe solicitudes.{" "}
-                            <Link href="/portal/directorio">
-                              Consultar contacto publicado
-                            </Link>
-                          </p>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-              </section>
-            ))}
-            {!catalogue.some((s) => fold(s.name).includes(fold(query))) && (
-              <p>No se encontraron servicios.</p>
-            )}
-            {!catalogue.some((s) => s.request_enabled) && (
-              <p>
-                Por ahora no hay servicios habilitados para recibir solicitudes.
-                Puedes conservar tu cuenta y consultar el directorio.
-              </p>
-            )}
-          </fieldset>
-          {chosen.map((s) => {
-            const d = drafts[s.id] || empty();
-            return (
-              <fieldset key={s.id}>
-                <legend>2. Preferencias · {s.name}</legend>
+      <h2 id="request-heading">Solicitar cita</h2>
+      <form onSubmit={send}>
+        <fieldset disabled={busy}>
+          <label>
+            Servicio
+            <select required value={serviceId} onChange={(event) => {
+              setServiceId(event.target.value);
+              setSaved("");
+              setError("");
+              setDay("");
+            }}>
+              <option value="">Elegir servicio</option>
+              {[...new Set(catalogue.map((item) => item.school_name))].map((school) => (
+                <optgroup key={school} label={school}>
+                  {catalogue.filter((item) => item.school_name === school).map((item) => (
+                    <option key={item.id} value={item.id}>{item.name}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          {service && !service.request_enabled && (
+            <p>Aún no recibe solicitudes. <Link href="/portal/directorio">Ver contacto del servicio</Link></p>
+          )}
+          {service?.request_enabled && !existing && !saved && (
+            <div key={service.id}>
+              <label>
+                Fecha preferida
+                <input type="date" min={today} value={day} onChange={(event) => setDay(event.target.value)} />
+              </label>
+              {day ? (
+                <button type="button" onClick={() => setDay("")}>Cualquier horario</button>
+              ) : <p>Cualquier horario</p>}
+              {day && <label>Hora preferida (opcional)<input name="time" type="time" /></label>}
+              {service.sites.length > 1 && (
                 <label>
                   Sede preferida
-                  <select
-                    value={d.site}
-                    onChange={(e) => change(s.id, "site", e.target.value)}
-                  >
+                  <select name="site">
                     <option value="">Cualquiera</option>
-                    {s.sites.map((site) => (
-                      <option key={site.id} value={site.id}>
-                        {site.name}
-                      </option>
-                    ))}
+                    {service.sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
                   </select>
                 </label>
-                <label>
-                  Día preferido (opcional)
-                  <input
-                    type="date"
-                    value={d.day}
-                    min={new Date(
-                      Date.now() - new Date().getTimezoneOffset() * 60000,
-                    )
-                      .toISOString()
-                      .slice(0, 10)}
-                    onChange={(e) => change(s.id, "day", e.target.value)}
-                  />
-                </label>
-                <label>
-                  Motivo general, sin historia clínica
-                  <textarea
-                    required
-                    maxLength={500}
-                    value={d.reason}
-                    onChange={(e) => change(s.id, "reason", e.target.value)}
-                  />
-                </label>
-                <label>
-                  Disponibilidad preferida
-                  <textarea
-                    required
-                    maxLength={500}
-                    value={d.availability}
-                    onChange={(e) =>
-                      change(s.id, "availability", e.target.value)
-                    }
-                  />
-                </label>
-              </fieldset>
-            );
-          })}
-          <button className="portal-button" disabled={!selected.length}>
-            Revisar solicitudes
-          </button>
-        </form>
-      ) : (
-        <div>
-          <h3>3. Revisa antes de enviar</h3>
-          {chosen.map((s) => {
-            const d = drafts[s.id] || empty(),
-              result = outcomes[s.id];
-            return (
-              <article key={s.id} className="portal-request">
-                <h4>
-                  {s.school_name} · {s.name}
-                </h4>
-                <p>
-                  Sede:{" "}
-                  {s.sites.find((site) => String(site.id) === d.site)?.name ||
-                    "Cualquiera"}{" "}
-                  · Día: {d.day || "Sin preferencia"}
-                </p>
-                <p>Motivo: {d.reason}</p>
-                <p>Disponibilidad: {d.availability}</p>
-                {result?.id ? (
-                  <p role="status">
-                    Solicitud guardada; aún no hay cita confirmada.{" "}
-                    <button onClick={() => onOpen(result.id!)}>
-                      Ver solicitud
-                    </button>
-                  </p>
-                ) : result?.error ? (
-                  <p role="alert">
-                    No guardada: {result.error}{" "}
-                    {open.some((r) => r.service_id === s.id) && (
-                      <button
-                        onClick={() =>
-                          onOpen(
-                            open.find((r) => r.service_id === s.id)!.public_id,
-                          )
-                        }
-                      >
-                        Ver solicitud existente
-                      </button>
-                    )}
-                  </p>
-                ) : null}
-              </article>
-            );
-          })}
-          <p role="status">{notice}</p>
-          {!chosen.every((s) => outcomes[s.id]?.id) && (
-            <>
-              <button className="portal-button" disabled={busy} onClick={send}>
-                {busy
-                  ? "Enviando…"
-                  : Object.values(outcomes).some((o) => o.id || o.error)
-                    ? "Reintentar pendientes"
-                    : "Enviar solicitudes"}
-              </button>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  setReview(false);
-                  setSelected((v) => v.filter((id) => !outcomes[id]?.id));
-                }}
-              >
-                Corregir pendientes
-              </button>
-            </>
+              )}
+              {service.sites.length === 1 && <input type="hidden" name="site" value={service.sites[0].id} />}
+              <details>
+                <summary>Agregar nota opcional</summary>
+                <label>Nota para agenda<textarea name="reason" maxLength={500} /></label>
+              </details>
+            </div>
           )}
-          {chosen.every((s) => outcomes[s.id]?.id) && (
-            <button onClick={reset}>Solicitar otros servicios</button>
+          {saved ? (
+            <p role="status">Solicitud recibida. Agenda te responderá aquí.</p>
+          ) : !existing && (
+            <button className="portal-button" disabled={busy || !service?.request_enabled}>
+              {busy ? "Enviando…" : "Enviar solicitud"}
+            </button>
           )}
-        </div>
-      )}
+          {(saved || existing) && (
+            <button type="button" onClick={() => onOpen(saved || existing!.public_id)}>
+              Ver solicitud
+            </button>
+          )}
+        </fieldset>
+      </form>
+      {error && <p role="alert">{error}</p>}
     </section>
   );
 }

@@ -38,6 +38,95 @@ class CalendarTests(TestCase):
             self.assertEqual(self.client.post('/api/v1/staff/calendar/bookings/',self.payload(),format='json').status_code,403)
             self.assertEqual(self.client.get(f'/api/v1/staff/calendar/sessions/{session.public_id}/').status_code,200)
         session.refresh_from_db();self.assertEqual(session.status,'confirmed')
+    def test_quick_confirmation_uses_patient_and_server_time(self):
+        payload = {**self.payload(False), 'patient_accepted': True}
+        response = self.client.post('/api/v1/staff/calendar/bookings/', payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        session = CalendarSession.objects.get()
+        self.assertEqual(session.status, 'confirmed')
+        self.assertEqual(session.acceptance['contact_person'], 'Pérez María')
+        self.assertEqual(session.acceptance['channel'], 'phone')
+        self.assertTrue(session.acceptance['contact_at'])
+
+    def test_request_alternatives_do_not_create_a_person_and_can_be_accepted(self):
+        profile = PatientProfile.objects.create(user=self.visitor, email_normalized='simple@example.test', phone='')
+        request = AppointmentRequest.objects.create(
+            patient=profile, service=self.service, service_slug='fisioterapia',
+            site_preference='indistinta', client_key=uuid.uuid4(),
+        )
+        subject = {'request': str(request.public_id), 'service': self.service.pk,
+                   'site': self.site.pk, 'resources': [self.resource.pk]}
+        choices = self.client.post('/api/v1/staff/calendar/availability/', {
+            **subject, 'starts': self.start.isoformat(), 'duration': 60,
+        }, format='json')
+        self.assertEqual(choices.status_code, 200, choices.data)
+        self.assertTrue(choices.data['results'])
+        self.assertFalse(CalendarPerson.objects.filter(profile=profile).exists())
+        self.assertFalse(CalendarSession.objects.exists())
+        booking = self.client.post('/api/v1/staff/calendar/bookings/', {
+            **subject, 'slots': [choices.data['results'][0]], 'origin': 'account', 'client_key': str(uuid.uuid4()),
+        }, format='json')
+        self.assertEqual(booking.status_code, 201, booking.data)
+        session = CalendarSession.objects.get()
+        self.assertEqual(session.status, 'held')
+        self.assertEqual(session.request_id, request.pk)
+        self.client.force_authenticate(self.visitor)
+        accepted = self.client.post(f'/api/v1/public/calendar/{session.public_id}/', {
+            'action': 'accept', 'revision': session.revision, 'client_key': str(uuid.uuid4()), 'channel': 'account',
+        }, format='json')
+        self.assertEqual(accepted.status_code, 201, accepted.data)
+        self.assertEqual(accepted.data['status'], 'confirmed')
+
+    def test_room_suggestion_scope_and_atomic_confirmation(self):
+        from .models import CalendarFollowup, CalendarRoomGrant
+
+        room = get_user_model().objects.create_user('calendar-room')
+        SchoolMember.objects.create(user=room, school=self.school)
+        visit = self.book()
+        now = timezone.now()
+        CalendarSession.objects.filter(pk=visit.pk).update(starts=now, ends=now + timedelta(hours=1))
+        room_client = APIClient()
+        room_client.force_authenticate(room)
+        self.assertEqual(room_client.get('/api/v1/staff/calendar/room/').status_code, 403)
+        grant = CalendarRoomGrant.objects.create(
+            user=room, service=self.service, site=self.site, approved_by=self.approver,
+            starts=timezone.localdate(), ends=timezone.localdate() + timedelta(days=2),
+        )
+        eligible = room_client.get('/api/v1/staff/calendar/room/')
+        self.assertEqual([item['id'] for item in eligible.data['results']], [str(visit.public_id)])
+        other_site = Site.objects.create(campus=self.site.campus, name='Sede no autorizada')
+        outside = CalendarSession.objects.create(
+            person=self.person, service=self.service, site=other_site, starts=now,
+            ends=now+timedelta(hours=1), status='attended', origin='in_person', created_by=self.staff,
+        )
+        suggestion = {'source': str(visit.public_id), 'starts': self.start.isoformat(),
+                      'duration': 60, 'agreed': True, 'client_key': str(uuid.uuid4())}
+        route = '/api/v1/staff/calendar/room/'
+        self.assertEqual(room_client.post(route, {**suggestion, 'source': str(outside.public_id)}, format='json').status_code, 404)
+        submitted = room_client.post(route, suggestion, format='json')
+        self.assertEqual(submitted.status_code, 201, submitted.data)
+        self.assertEqual(room_client.post(route, suggestion, format='json').status_code, 200)
+        followup = CalendarFollowup.objects.get()
+        self.assertEqual(CalendarSession.objects.count(), 2)
+        payload = self.payload(False)
+        payload.pop('person')
+        payload.update(followup=str(followup.public_id), use_room_acceptance=True, origin='in_person')
+        bookings = '/api/v1/staff/calendar/bookings/'
+        self.assertIn(room_client.post(bookings, payload, format='json').status_code, [403, 404])
+        other_duration = [{**payload['slots'][0], 'ends': (self.start+timedelta(minutes=45)).isoformat()}]
+        self.assertEqual(self.client.post(bookings, {**payload, 'slots': other_duration}, format='json').status_code, 400)
+        self.assertEqual(CalendarSession.objects.count(), 2)
+        confirmed = self.client.post(bookings, payload, format='json')
+        self.assertEqual(confirmed.status_code, 201, confirmed.data)
+        self.assertEqual(self.client.post(bookings, payload, format='json').status_code, 200)
+        self.assertEqual(CalendarSession.objects.count(), 3)
+        followup.refresh_from_db()
+        self.assertEqual(followup.resolved_session.status, 'confirmed')
+        self.assertEqual(followup.resolved_session.acceptance['recorded_by'], room.pk)
+        self.assertEqual(self.client.get('/api/v1/staff/calendar/followups/').data['results'], [])
+        grant.revoked_at = timezone.now()
+        grant.save(update_fields=['revoked_at'])
+        self.assertEqual(room_client.get(route).status_code, 403)
     def test_batch_future_cancel_is_atomic_on_stale_revision(self):
         p=self.payload(slots=[{'starts':(self.start+timedelta(days=i)).isoformat(),'ends':(self.start+timedelta(days=i,hours=1)).isoformat()} for i in range(2)])
         self.assertEqual(self.client.post('/api/v1/staff/calendar/bookings/',p,format='json').status_code,201)
@@ -101,6 +190,75 @@ class CalendarTests(TestCase):
     def test_schedule_change_conflict_rolls_back(self):
         self.book();r=self.client.post(f'/api/v1/staff/calendar/resources/{self.resource.pk}/hours/',{'client_key':str(uuid.uuid4()),'revision':self.resource.etag,'openings':[],'exceptions':[],'reason':'Cambio de apertura'},format='json')
         self.assertEqual(r.status_code,400);self.assertEqual(ResourceOpening.objects.count(),7)
+
+    def block_payload(self, resources=None):
+        return {
+            'client_key': str(uuid.uuid4()),
+            'resources': resources or [self.resource.pk],
+            'starts': self.start.isoformat(),
+            'ends': (self.start + timedelta(hours=1)).isoformat(),
+            'reason': 'Curso del personal',
+        }
+
+    def test_admin_block_prevents_booking_and_can_be_removed(self):
+        blocks = '/api/v1/staff/calendar/blocks/'
+        data = self.block_payload()
+        created = self.client.post(blocks, data, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        pk, = created.data['blocks']
+        self.assertEqual(self.client.post(blocks, data, format='json').data['blocks'], [pk])
+        self.assertEqual(ResourceException.objects.count(), 1)
+        self.assertEqual(ResourceOpening.objects.count(), 7)
+        self.assertEqual(self.client.post('/api/v1/staff/calendar/bookings/', self.payload(), format='json').status_code, 409)
+        params = {'start': data['starts'], 'end': data['ends']}
+        feed = self.client.get('/api/v1/staff/calendar/', params).data
+        self.assertEqual(feed['blocks'][0]['reason'], data['reason'])
+        self.assertTrue(feed['resources'][0]['can_manage_hours'])
+
+        scheduler = get_user_model().objects.create_user('block-scheduler')
+        SchoolMember.objects.create(user=scheduler, school=self.school)
+        assignment = RoleAssignment.objects.get(user=self.staff, role='scheduler')
+        RoleAssignment.objects.create(user=scheduler, service=self.service, role='scheduler',
+                                      starts=assignment.starts, ends=assignment.ends,
+                                      substitutes=assignment, approved_by=self.approver)
+        self.client.force_authenticate(scheduler)
+        feed = self.client.get('/api/v1/staff/calendar/', params).data
+        self.assertNotIn('reason', feed['blocks'][0])
+        self.assertFalse(feed['resources'][0]['can_manage_hours'])
+        self.assertEqual(self.client.post(blocks, self.block_payload(), format='json').status_code, 403)
+        self.assertEqual(self.client.delete(f'{blocks}{pk}/').status_code, 403)
+
+        self.client.force_authenticate(self.staff)
+        with override_settings(AGENDA_READ_ONLY=True):
+            self.assertEqual(self.client.delete(f'{blocks}{pk}/').status_code, 403)
+        self.assertEqual(self.client.delete(f'{blocks}{pk}/').status_code, 204)
+        self.assertEqual(self.book().status, 'confirmed')
+        self.assertEqual(list(CalendarEvent.objects.filter(action__startswith='block.')
+                              .order_by('pk').values_list('action', flat=True)), ['block.created', 'block.removed'])
+
+    def test_block_conflict_preserves_bookings_and_does_not_partially_close_resources(self):
+        session = self.book(confirmed=False)
+        other = AgendaResource.objects.create(school=self.school, site=self.site, name='Consultorio 2', kind='room')
+        other.services.add(self.service)
+        blocks = '/api/v1/staff/calendar/blocks/'
+        data = self.block_payload([other.pk, self.resource.pk])
+        rejected = self.client.post(blocks, data, format='json')
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertFalse(ResourceException.objects.exists())
+        session.refresh_from_db()
+        self.assertEqual(session.status, 'held')
+
+        profile = PatientProfile.objects.create(user=self.visitor, email_normalized='legacy@example.test', phone='')
+        request = AppointmentRequest.objects.create(patient=profile, service=self.service, client_key=uuid.uuid4())
+        legacy = AppointmentProposal.objects.create(
+            request=request, site=self.site, starts=self.start, ends=self.start + timedelta(hours=1),
+            expires_at=self.start, status='accepted', created_by=self.staff,
+        )
+        legacy.resources.add(other)
+        response = self.client.post(blocks, self.block_payload([other.pk]), format='json')
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(ResourceException.objects.exists())
+
     def test_patient_can_only_see_own_sessions_and_accept(self):
         profile=PatientProfile.objects.create(user=self.visitor,email_normalized='calendar@example.test',phone='')
         self.person.profile=profile;self.person.save();s=self.book(False)

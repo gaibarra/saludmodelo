@@ -16,23 +16,12 @@ async function register(page: Page, email: string) {
     page.getByRole("heading", { name: "Mis solicitudes y citas" }),
   ).toBeVisible();
 }
-async function chooseBoth(page: Page) {
-  await page
-    .getByRole("button", { name: "Solicitar servicios", exact: true })
-    .click();
-  for (const slug of ["odontologia", "psicologia"]) {
-    await page
-      .getByLabel("Servicio de ensayo " + slug, { exact: true })
-      .check();
-    const fields = page.getByRole("group", {
-      name: "2. Preferencias · Servicio de ensayo " + slug,
-    });
-    await fields
-      .getByLabel("Motivo general, sin historia clínica")
-      .fill("Orientación " + slug);
-    await fields.getByLabel("Disponibilidad preferida").fill("Tardes");
-  }
-  await page.getByRole("button", { name: "Revisar solicitudes" }).click();
+async function openRequestForm(page: Page) {
+  await page.getByRole("button", { name: "Solicitar cita", exact: true }).click();
+}
+async function choose(page: Page, slug: string) {
+  await page.getByRole("combobox", { name: "Servicio", exact: true })
+    .selectOption({ label: "Servicio de ensayo " + slug });
 }
 test("portal persistente registra, solicita en ambas escuelas y reingresa", async ({
   page,
@@ -42,15 +31,12 @@ test("portal persistente registra, solicita en ambas escuelas y reingresa", asyn
     "Requires isolated portal fixture",
   );
   await register(page, "portal@example.invalid");
-  await chooseBoth(page);
-  await page
-    .getByRole("button", { name: "Enviar solicitudes", exact: true })
-    .click();
-  await expect(
-    page.getByText("Solicitud guardada; aún no hay cita confirmada.", {
-      exact: false,
-    }),
-  ).toHaveCount(2);
+  await openRequestForm(page);
+  for (const slug of ["odontologia", "psicologia"]) {
+    await choose(page, slug);
+    await page.getByRole("button", { name: "Enviar solicitud", exact: true }).click();
+    await expect(page.getByText("Solicitud recibida. Agenda te responderá aquí.", { exact: true })).toBeVisible();
+  }
   await page
     .getByRole("button", { name: "Mis solicitudes y citas", exact: true })
     .click();
@@ -106,54 +92,28 @@ test("portal persistente registra, solicita en ambas escuelas y reingresa", asyn
     ),
   ).toBe(true);
   await page.screenshot({
-    path: "../docs/capturas/portal-cuenta-0.43.0.png",
+    path: "test-results/portal-cuenta.png",
     fullPage: true,
   });
 });
-test("portal selección conjunta conserva éxito y error real sin duplicar", async ({
-  page,
-}) => {
-  test.skip(
-    process.env.E2E_PORTAL_PILOT !== "1",
-    "Requires isolated portal fixture",
-  );
+test("portal solicitud breve conserva fecha, hora y control de duplicados", async ({ page }) => {
+  test.skip(process.env.E2E_PORTAL_PILOT !== "1", "Requires isolated portal fixture");
   await register(page, "partial@example.invalid");
-  await chooseBoth(page);
-  const session = await (
-    await page.request.get("/api/v1/public/session/")
-  ).json();
-  const catalogue = await (
-    await page.request.get("/api/v1/public/services/")
-  ).json();
-  const service = catalogue.real_services.find(
-    (s: any) => s.name === "Servicio de ensayo odontologia",
-  );
-  // Real concurrent request, not a mock: the wizard must report one duplicate and one success.
-  const created = await page.request.post("/api/v1/public/appointments/", {
-    headers: { "X-CSRFToken": session.csrf },
-    data: {
-      service_id: service.id,
-      reason: "Concurrente",
-      availability: "Mañanas",
-      client_key: crypto.randomUUID(),
-    },
-  });
-  expect(created.status()).toBe(201);
-  await page
-    .getByRole("button", { name: "Enviar solicitudes", exact: true })
-    .click();
-  await expect(
-    page.getByText("Solicitud guardada; aún no hay cita confirmada.", {
-      exact: false,
-    }),
-  ).toHaveCount(1);
-  await expect(page.getByText(/No guardada:.*solicitud abierta/)).toBeVisible();
-  await page.getByRole("button", { name: "Reintentar pendientes" }).click();
-  await expect(page.getByText(/No guardada:.*solicitud abierta/)).toBeVisible();
-  const rows = await (
-    await page.request.get("/api/v1/public/appointments/")
-  ).json();
-  expect(rows.results).toHaveLength(2);
+  await openRequestForm(page);
+  await choose(page, "odontologia");
+  const day = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  await page.getByLabel("Fecha preferida", { exact: true }).fill(day);
+  await page.getByLabel("Hora preferida (opcional)").fill("16:30");
+  await page.getByRole("button", { name: "Enviar solicitud", exact: true }).click();
+  await expect(page.getByText("Solicitud recibida. Agenda te responderá aquí.", { exact: true })).toBeVisible();
+  const rows = await (await page.request.get("/api/v1/public/appointments/")).json();
+  expect(rows.results).toHaveLength(1);
+  expect(rows.results[0]).toMatchObject({ preferred_day: day, preferred_time: "16:30:00", reason: "" });
+  await page.reload();
+  await openRequestForm(page);
+  await choose(page, "odontologia");
+  await expect(page.getByRole("button", { name: "Ver solicitud", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enviar solicitud", exact: true })).toHaveCount(0);
 });
 
 test('portal conserva el borrador frente a cambios y recibe respuestas privadas',async({page,browser})=>{

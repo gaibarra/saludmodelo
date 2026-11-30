@@ -799,6 +799,7 @@ class AppointmentRequest(models.Model):
     service_slug=models.CharField(max_length=40)
     site_preference=models.CharField(max_length=20)
     preferred_day=models.DateField(null=True)
+    preferred_time=models.TimeField(null=True, blank=True)
     status=models.CharField(max_length=15,default='pending',choices=[('pending','Pendiente'),('confirmed','Confirmada'),('declined','No disponible'),('withdrawn','Retirada'),('information','Información pendiente'),('proposed','Propuesta pendiente'),('cancelled','Cancelada'),('attended','Asistió'),('absent','No asistió'),('scheduled','Sesiones agendadas')])
     confirmed_start=models.DateTimeField(null=True)
     confirmed_site=models.CharField(max_length=20,blank=True)
@@ -1106,6 +1107,39 @@ class CalendarOperation(models.Model):
     result = models.JSONField(default=dict)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['actor','key'],name='calendar_operation_retry')]
+
+class CalendarRoomGrant(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    service = models.ForeignKey(Service, on_delete=models.PROTECT)
+    site = models.ForeignKey(Site, on_delete=models.PROTECT)
+    starts = models.DateField()
+    ends = models.DateField()
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(starts__lte=F('ends')), name='calendar_room_grant_dates'),
+            models.CheckConstraint(condition=~Q(user=F('approved_by')), name='calendar_room_grant_distinct_actors'),
+        ]
+
+
+class CalendarFollowup(models.Model):
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    source = models.ForeignKey(CalendarSession, on_delete=models.PROTECT, related_name='followup_suggestions')
+    starts = models.DateTimeField()
+    duration = models.PositiveSmallIntegerField()
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    agreed_at = models.DateTimeField(null=True, blank=True)
+    resolved_session = models.OneToOneField(CalendarSession, null=True, on_delete=models.PROTECT, related_name='origin_followup')
+    discarded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(duration__gte=1, duration__lte=480), name='calendar_followup_duration'),
+            models.UniqueConstraint(fields=['source'], condition=Q(discarded_at__isnull=True), name='calendar_one_followup_per_visit'),
+        ]
 
 class CalendarLinkCode(models.Model):
     profile = models.ForeignKey(PatientProfile, on_delete=models.PROTECT)

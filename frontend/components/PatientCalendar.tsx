@@ -91,11 +91,6 @@ export default function PatientCalendar() {
         ? "Aceptación desde mi cuenta."
         : window.prompt("Indica el motivo");
     if (!reason) return;
-    if (
-      a === "accept" &&
-      !window.confirm("¿Aceptas la fecha, hora y sede de esta propuesta?")
-    )
-      return;
     setBusy(true);
     try {
       await api("public/calendar/" + s.id + "/", "POST", {
@@ -143,7 +138,7 @@ export default function PatientCalendar() {
               timeZone: s.timezone,
             })}
             <br />
-            {s.site_name}
+            {s.site_name} · {Math.round((Date.parse(s.ends) - Date.parse(s.starts)) / 60000)} min
           </p>
           <p>{s.instructions}</p>
           {s.replaces && (

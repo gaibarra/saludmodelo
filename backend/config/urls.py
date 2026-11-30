@@ -115,12 +115,18 @@ urlpatterns += [
 from core.staff_workspace import StaffWorkspace
 urlpatterns += [path("api/v1/staff/workspace/",StaffWorkspace.as_view())]
 
-from core.calendar_api import CalendarFeed,People,Bookings,SessionAction,Hours,Availability,PatientCalendar,PatientCalendarAction,LinkCode,LinkPerson,LegacyCalendarAction
+from core.calendar_api import CalendarFeed,People,Bookings,SessionAction,Hours,Availability,PatientCalendar,PatientCalendarAction,LinkCode,LinkPerson,LegacyCalendarAction,CalendarBlocks,CalendarBlockDetail
+from core.calendar_followups import RoomSuggestions, PendingFollowups, PendingFollowupDetail
 urlpatterns += [
  path('api/v1/staff/calendar/',CalendarFeed.as_view()),
  path('api/v1/staff/calendar/people/',People.as_view()),
  path('api/v1/staff/calendar/bookings/',Bookings.as_view()),
  path('api/v1/staff/calendar/availability/',Availability.as_view()),
+ path('api/v1/staff/calendar/blocks/',CalendarBlocks.as_view()),
+ path('api/v1/staff/calendar/blocks/<int:pk>/',CalendarBlockDetail.as_view()),
+ path('api/v1/staff/calendar/room/',RoomSuggestions.as_view()),
+ path('api/v1/staff/calendar/followups/',PendingFollowups.as_view()),
+ path('api/v1/staff/calendar/followups/<uuid:public_id>/',PendingFollowupDetail.as_view()),
  path('api/v1/staff/calendar/sessions/<uuid:public_id>/',SessionAction.as_view()),
  path('api/v1/staff/calendar/legacy/<int:pk>/',LegacyCalendarAction.as_view()),
  path('api/v1/staff/calendar/resources/<int:pk>/hours/',Hours.as_view()),

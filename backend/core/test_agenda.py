@@ -66,6 +66,35 @@ class AgendaTests(AgendaFixture,TestCase):
         self.assertEqual(row['proposals'][-1]['acceptance_channel'],'phone')
         self.assertEqual(len(row['proposals']),2);self.assertEqual(row['proposals'][-1]['previous'],row['proposals'][0]['id'])
         stored=AppointmentProposal.objects.get(pk=p['id']);self.assertEqual(stored.accepted_by,self.scheduler)
+        self.assertEqual(stored.acceptance_note, 'Confirmó fecha y sede')
+
+    def test_phone_acceptance_records_current_server_time_once(self):
+        row = self.propose(self.create())
+        proposal = row['proposals'][-1]['id']
+        contact = {'proposal': proposal, 'contact_person': 'Usuario titular', 'message': ''}
+        self.action(row, 'accept_phone', status=400, **contact)
+        self.action(row, 'accept_phone', status=400, proposal=proposal, contact_result='accepted', message='')
+        self.action(
+            row, 'accept_phone', status=400, contact_result='accepted',
+            contact_at=(timezone.now() + timedelta(hours=1)).isoformat(), **contact,
+        )
+
+        accepted_at = timezone.now()
+        payload = {**contact, 'client_key': str(uuid.uuid4()), 'contact_result': 'accepted'}
+        with patch('core.agenda.timezone.now', return_value=accepted_at):
+            confirmed = self.action(row, 'accept_phone', **payload)
+        with patch('core.agenda.timezone.now', return_value=accepted_at + timedelta(minutes=1)):
+            self.assertEqual(self.action(row, 'accept_phone', **payload)['etag'], confirmed['etag'])
+
+        stored = AppointmentProposal.objects.get(pk=proposal)
+        self.assertEqual(confirmed['status'], 'confirmed')
+        self.assertEqual(stored.acceptance_channel, 'phone')
+        self.assertEqual(stored.contact_at, accepted_at)
+        self.assertEqual(stored.accepted_at, accepted_at)
+        self.assertEqual(stored.contact_person, contact['contact_person'])
+        self.assertEqual(stored.acceptance_note, '')
+        self.assertEqual(AppointmentEvent.objects.filter(action='accept_phone').count(), 1)
+
     def test_information_notes_and_contact_privacy(self):
         row=self.create();row=self.action(row,'request_information');self.assertEqual(row['status'],'information')
         row=self.action(row,'respond',self.person);self.assertEqual(row['status'],'pending')

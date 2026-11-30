@@ -17,7 +17,7 @@ from drf_spectacular.utils import extend_schema
 from drf_spectacular.types import OpenApiTypes
 from .models import (CalendarPerson, CalendarSession, CalendarSeries, ResourceOpening,
     ResourceException, CalendarEvent, CalendarOperation, CalendarLinkCode, Service,
-    School, PatientProfile, AgendaResource, AppointmentProposal, AppointmentRequest)
+    School, PatientProfile, AgendaResource, AppointmentProposal, AppointmentRequest, CalendarFollowup)
 from .admin_serializers import StrictSerializer
 from .agenda import (can_operate, service_rows, usable_resources, readiness, private,
     patient, event as legacy_event, expire_requests, ensure_writable)
@@ -84,17 +84,18 @@ def schedule_available(resource, start, end):
     if a.date()!=b.date():return False
     return ResourceOpening.objects.filter(resource=resource,weekday=a.weekday(),starts__lte=a.time().replace(tzinfo=None),ends__gte=b.time().replace(tzinfo=None)).exists()
 
-def validate_slot(service, person, site, ids, start, end, exclude=None, legacy=None, require_hours=True):
+def validate_slot(service, person, site, ids, start, end, exclude=None, legacy=None, require_hours=True, lock=True):
     if start<=timezone.now() or end<=start:raise ValidationError('El horario debe ser futuro y tener duración positiva.')
     if end>timezone.now()+timedelta(days=366):raise ValidationError('El horizonte máximo es de doce meses.')
-    resources=list(AgendaResource.objects.select_for_update().select_related('site').filter(pk__in=sorted(set(ids))).order_by('pk'))
+    resources=AgendaResource.objects.select_related('site').filter(pk__in=sorted(set(ids))).order_by('pk')
+    resources=list(resources.select_for_update() if lock else resources)
     allowed=set(usable_resources(service).values_list('pk',flat=True))
     if not resources or len(resources)!=len(set(ids)) or any(r.pk not in allowed or r.site_id!=site for r in resources):raise ValidationError('Seleccione recursos activos del servicio y de la misma sede.')
     if require_hours and any(not schedule_available(r,start,end) for r in resources):raise ValidationError('El horario está fuera de disponibilidad o tiene un bloqueo.')
     new=active(CalendarSession.objects.filter(starts__lt=end,ends__gt=start)).exclude(pk=exclude)
     old=AppointmentProposal.objects.filter(starts__lt=end,ends__gt=start).filter(Q(status__in=['accepted','completed'])|Q(status='held',expires_at__gt=timezone.now())).exclude(pk=legacy)
     if new.filter(resources__in=resources).exists() or old.filter(resources__in=resources).exists():raise ValidationError('Un recurso ya está reservado en ese horario.')
-    people=Q(person=person)
+    people=Q(person_id=person.pk)
     if person.profile_id:people|=Q(person__profile_id=person.profile_id)
     if new.filter(people).exists() or (person.profile_id and old.filter(request__patient_id=person.profile_id).exists()):raise ValidationError('La persona tiene otro horario reservado; no se muestran datos de otros servicios.')
     return resources
@@ -142,15 +143,24 @@ class AppointmentOrder(StrictSerializer):
     before=serializers.UUIDField(required=False)
     after=serializers.UUIDField(required=False)
 
+class RepresentativeAcceptance(StrictSerializer):
+    contact_person=serializers.CharField(max_length=150)
+    relationship=serializers.CharField(max_length=100)
+    authorization=serializers.CharField(max_length=500)
+
 
 class BookingInput(StrictSerializer):
     service=serializers.IntegerField(min_value=1)
     person=serializers.IntegerField(min_value=1,required=False)
     request=serializers.UUIDField(required=False)
+    followup=serializers.UUIDField(required=False)
     site=serializers.IntegerField(min_value=1)
     resources=serializers.ListField(child=serializers.IntegerField(min_value=1),min_length=1,max_length=20)
     slots=Slot(many=True,allow_empty=False)
     acceptance=Acceptance(required=False)
+    patient_accepted=serializers.BooleanField(required=False)
+    representative_acceptance=RepresentativeAcceptance(required=False)
+    use_room_acceptance=serializers.BooleanField(required=False)
     origin=serializers.ChoiceField(choices=['phone','in_person','account'])
     instructions=serializers.CharField(max_length=2000,allow_blank=True,default='')
     client_key=serializers.UUIDField()
@@ -159,7 +169,15 @@ class BookingInput(StrictSerializer):
     clinical_order=AppointmentOrder(required=False)
     def validate(self,v):
         if len(v['slots'])>52:raise ValidationError('Máximo 52 sesiones por serie.')
-        if ('person' in v)==('request' in v):raise ValidationError('Seleccione persona o solicitud.')
+        if sum(key in v for key in ('person','request','followup'))!=1:raise ValidationError('Seleccione persona, solicitud o seguimiento.')
+        if sum(bool(v.get(key)) for key in ('acceptance','patient_accepted','representative_acceptance','use_room_acceptance'))>1:
+            raise ValidationError('Seleccione una sola forma de aceptación.')
+        if (v.get('patient_accepted') or v.get('representative_acceptance')) and v['origin'] not in ['phone','in_person']:
+            raise ValidationError('Indique si la persona aceptó en sala o por teléfono.')
+        if v.get('use_room_acceptance') and ('followup' not in v or len(v['slots'])!=1 or v['origin']!='in_person'):
+            raise ValidationError('La aceptación en sala corresponde a un solo horario de seguimiento.')
+        if 'followup' in v and len(v['slots'])!=1:
+            raise ValidationError('El pendiente de sala corresponde a una sola sesión.')
         if 'acceptance' in v and v['origin']!=v['acceptance']['channel']:raise ValidationError('El canal debe coincidir con la aceptación.')
         return v
 
@@ -182,6 +200,25 @@ def finish(actor,v,digest,result):
     CalendarOperation.objects.create(actor=actor,key=v['client_key'],digest=digest,result=result)
     return private(result,201)
 
+def pending_followups():
+    return CalendarFollowup.objects.filter(resolved_session__isnull=True, discarded_at__isnull=True)
+
+def recorded_contact(channel, name, representative=None):
+    details = {'channel': channel, 'contact_at': timezone.now(), 'contact_person': name,
+               'note': 'Gestión registrada por agenda.'}
+    if representative:
+        details.update(representative, representative=True)
+    return details
+
+def change_contact(values, name):
+    if values.get('direct_contact') or values.get('representative_contact'):
+        return recorded_contact(values['channel'], name, values.get('representative_contact'))
+    return values.get('acceptance', {})
+
+def contact_required(values):
+    if values['action']=='reschedule' and values['channel']=='account' and not values.get('confirm_change'):
+        return False
+    return values['action'] in ['accept','cancel','reschedule']
 class People(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self,request):
@@ -216,16 +253,37 @@ class Bookings(APIView):
         digest,old=operation(request.user,v,'book')
         if old is not None:return private(old)
         source=None
+        followup=None
         if 'request' in v:
             source=get_object_or_404(AppointmentRequest,public_id=v['request'],service=service,status__in=['pending','information'])
             profile=source.patient
             PatientProfile.objects.select_for_update().get(pk=profile.pk)
             person,_=CalendarPerson.objects.get_or_create(school_id=service.school_id,profile=profile,defaults={'first_name':profile.user.first_name,'last_name':profile.user.last_name,'phone':profile.phone,'email':profile.email_normalized,'created_by':request.user})
+        elif 'followup' in v:
+            followup=get_object_or_404(pending_followups().select_related('source__person'),public_id=v['followup'],source__service=service)
+            person=followup.source.person
         else:person=get_object_or_404(CalendarPerson,pk=v['person'],school_id=service.school_id)
         person=lock_scope(person,service)
         if source:
             source=AppointmentRequest.objects.select_for_update().get(pk=source.pk)
             if source.status not in ['pending','information']:raise Conflict()
+        if followup:
+            followup=CalendarFollowup.objects.select_for_update().get(pk=followup.pk)
+            if followup.resolved_session_id or followup.discarded_at:raise Conflict()
+        acceptance=v.get('acceptance')
+        if v.get('patient_accepted'):
+            acceptance=recorded_contact(v['origin'],person_item(person)['name'])
+            acceptance['note']='Aceptación expresa registrada por agenda.'
+        if v.get('representative_acceptance'):
+            acceptance=recorded_contact(v['origin'],person_item(person)['name'],v['representative_acceptance'])
+            acceptance['note']='Aceptación expresa del representante registrada por agenda.'
+        if v.get('use_room_acceptance'):
+            slot=v['slots'][0]
+            if not followup.agreed_at or followup.source.status not in ['confirmed','attended'] or v['site']!=followup.source.site_id or slot['starts']!=followup.starts or slot['ends']!=followup.starts+timedelta(minutes=followup.duration):
+                raise ValidationError('El horario cambió. Solicite una nueva aceptación.')
+            acceptance={'channel':'in_person','contact_at':followup.agreed_at,
+                        'contact_person':person_item(person)['name'],'note':'Aceptación expresa registrada en sala.',
+                        'recorded_by':followup.submitted_by_id}
         series=CalendarSeries.objects.create(service=service,person=person,created_by=request.user) if len(v['slots'])>1 else None
         result=[];conflicts=[]
         for index,slot in enumerate(v['slots']):
@@ -236,8 +294,8 @@ class Bookings(APIView):
             except ValidationError as exc:
                 conflicts.append({'index':index,'starts':slot['starts'],'reason':exc.detail});continue
             s=CalendarSession.objects.create(service=service,person=person,request=source,series=series,site_id=v['site'],**slot,
-                status='confirmed' if v.get('acceptance') else 'held',expires_at=None if v.get('acceptance') else min(timezone.now()+timedelta(hours=service.agenda_hold_hours),slot['starts']),
-                origin=v['origin'],acceptance=json.loads(json.dumps(v.get('acceptance',{}),cls=DjangoJSONEncoder)),accepted_at=timezone.now() if v.get('acceptance') else None,instructions=v['instructions'],created_by=request.user,clinical_same_day_requested=v.get('same_day_requested',False),clinical_order={key:str(value) for key,value in v.get('clinical_order',{}).items()})
+                status='confirmed' if acceptance else 'held',expires_at=None if acceptance else min(timezone.now()+timedelta(hours=service.agenda_hold_hours),slot['starts']),
+                origin=v['origin'],acceptance=json.loads(json.dumps(acceptance or {},cls=DjangoJSONEncoder)),accepted_at=timezone.now() if acceptance else None,instructions=v['instructions'],created_by=request.user,clinical_same_day_requested=v.get('same_day_requested',False),clinical_order={key:str(value) for key,value in v.get('clinical_order',{}).items()})
             s.resources.set(resources);audit(request.user,'created',service=service,person=person,session=s,channel=v['origin'],details={'acceptance':s.acceptance,'status':s.status});result.append(session_item(s,request.user))
         if conflicts or v['preview']:
             transaction.set_rollback(True)
@@ -245,6 +303,9 @@ class Bookings(APIView):
         if source:
             source.status='scheduled';source.etag+=1;source.first_response_at=source.first_response_at or timezone.now();source.save(update_fields=['status','etag','first_response_at'])
             legacy_event(source,request.user,'sessions_created',message='Solicitud trasladada a sesiones de agenda; consulta tus citas.',details={'sessions':[r['id'] for r in result]})
+        if followup:
+            followup.resolved_session=s
+            followup.save(update_fields=['resolved_session'])
         return finish(request.user,v,digest,{'results':result})
 
 class ChangeInput(StrictSerializer):
@@ -253,6 +314,8 @@ class ChangeInput(StrictSerializer):
     action=serializers.ChoiceField(choices=['accept','cancel','attended','absent','incident','decline','reschedule'])
     reason=serializers.CharField(max_length=2000,allow_blank=True,default='')
     acceptance=Acceptance(required=False)
+    direct_contact=serializers.BooleanField(required=False)
+    representative_contact=RepresentativeAcceptance(required=False)
     starts=serializers.DateTimeField(required=False)
     ends=serializers.DateTimeField(required=False)
     site=serializers.IntegerField(min_value=1,required=False)
@@ -261,6 +324,10 @@ class ChangeInput(StrictSerializer):
     sessions=serializers.ListField(child=serializers.DictField(),max_length=52,required=False)
     same_day_requested=serializers.BooleanField(required=False)
     clinical_order=AppointmentOrder(required=False)
+    def validate(self,v):
+        if sum(bool(v.get(key)) for key in ('acceptance','direct_contact','representative_contact'))>1:
+            raise ValidationError('Seleccione una sola forma de contacto.')
+        return v
 
 def finalize_replacement(s,actor):
     if s.replaces_id:
@@ -288,11 +355,11 @@ def mutate(s,v,actor,staff):
     if staff and not can_operate(actor,s.service):raise PermissionDenied('Requiere función vigente de atención y agenda.')
     if not staff and action not in ['accept','cancel','decline']:raise PermissionDenied('Acción reservada al personal.')
     if action!='accept' and not v['reason']:raise ValidationError('Indique motivo.')
-    contact=v.get('acceptance',{})
-    if staff and action in ['accept','cancel','reschedule']:
+    contact=change_contact(v,person_item(s.person)['name'])
+    if staff and contact_required(v):
         if v['channel'] not in ['phone','in_person']:raise ValidationError('Registre el canal telefónico o presencial.')
         if not contact or contact['channel']!=v['channel']:raise ValidationError('Registre quién solicitó o aceptó la gestión y el canal.')
-    if not staff and ('acceptance' in v or v['channel']!='account'):raise ValidationError('El portal sólo puede registrar su propia aceptación.')
+    if not staff and (contact or v['channel']!='account'):raise ValidationError('El portal sólo puede registrar su propia aceptación.')
     if action=='accept':
         if s.status!='held' or s.expires_at<=now:raise ValidationError('La propuesta ya no está vigente.')
         if readiness(s.service):raise ValidationError('El servicio no está disponible.')
@@ -413,6 +480,18 @@ class PatientCalendar(APIView):
 class PatientCalendarAction(PatientCalendar):
     http_method_names=["post","options"]
 
+
+def can_manage_hours(resource, managed_ids):
+    service_ids = {service.pk for service in resource.services.all()}
+    return bool(service_ids) and service_ids <= managed_ids
+
+
+def require_hours_management(user, resources):
+    managed_ids = set(managed_services(user).values_list('pk', flat=True))
+    if any(not can_manage_hours(resource, managed_ids) for resource in resources):
+        raise PermissionDenied('Los horarios del recurso requieren administración de todos sus servicios.')
+
+
 class CalendarFeed(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self,request):
@@ -425,7 +504,7 @@ class CalendarFeed(APIView):
             if request.query_params.get(key) and not request.query_params[key].isdigit():raise ValidationError('Filtro inválido.')
         if request.query_params.get('service'):services=services.filter(pk=request.query_params['service'])
         ids=list(services.values_list('pk',flat=True))
-        resources=AgendaResource.objects.filter(services__in=ids).distinct().select_related('site')
+        resources=AgendaResource.objects.filter(services__in=ids).distinct().select_related('site').prefetch_related('services')
         rows=CalendarSession.objects.filter(service_id__in=ids,starts__lt=b,ends__gt=a).select_related('person','service__school','site','series','replaces')
         old=AppointmentProposal.objects.filter(request__service_id__in=ids,starts__lt=b,ends__gt=a).select_related('request__patient__user','request__service','site')
         for field,lookup in [('site','site_id'),('resource','resources__pk')]:
@@ -446,10 +525,18 @@ class CalendarFeed(APIView):
             from .clinical_coordination import coordinated
             for service_id,site_id in coordinated().filter(service__in=all_services).values_list('service_id','site_id'):
                 coordination_sites.setdefault(service_id,[]).append(site_id)
+        managed_ids = set(managed_services(request.user).values_list('pk', flat=True))
+        managed_resources = {r.pk for r in resources if can_manage_hours(r, managed_ids)}
+        openings = list(ResourceOpening.objects.filter(resource__in=resources).values('resource_id','weekday','starts','ends'))
+        blocks = list(ResourceException.objects.filter(resource__in=resources, starts__lt=b, ends__gt=a)
+                      .values('id', 'resource_id', 'starts', 'ends', 'available', 'reason'))
+        for block in blocks:
+            if block['resource_id'] not in managed_resources:
+                del block['reason']
         return private({'results':result,'count':count,'pending_count':pending.count(),'pending':[{'id':str(r.public_id),'name':person_name(r.patient.user),'service':r.service_id,'status':r.status,'created_at':r.created_at} for r in pending[:100]],
-            'services':[{'id':s.pk,'name':s.name,'school':s.school_id,'can_operate':can_operate(request.user,s),'can_configure':managed_services(request.user).filter(pk=s.pk).exists(),'issue':readiness(s),'clinical_coordination_sites':coordination_sites.get(s.pk,[])} for s in all_services],
-            'openings':list(ResourceOpening.objects.filter(resource__in=resources).values('resource_id','weekday','starts','ends')),'blocks':list(ResourceException.objects.filter(resource__in=resources,starts__lt=b,ends__gt=a).values('resource_id','starts','ends','available')),
-            'resources':[{'id':r.pk,'name':r.name,'site':r.site_id,'site_name':r.site.name,'timezone':r.site.timezone,'professional':r.professional_id,'kind':r.kind,'active':r.active,'services':list(r.services.values_list('pk',flat=True)),'configured':r.resourceopening_set.exists() or r.resourceexception_set.filter(available=True).exists()} for r in resources]})
+            'services':[{'id':s.pk,'name':s.name,'school':s.school_id,'can_operate':can_operate(request.user,s),'can_configure':s.pk in managed_ids,'issue':readiness(s),'clinical_coordination_sites':coordination_sites.get(s.pk,[])} for s in all_services],
+            'openings':openings,'blocks':blocks,
+            'resources':[{'id':r.pk,'name':r.name,'site':r.site_id,'site_name':r.site.name,'timezone':r.site.timezone,'professional':r.professional_id,'kind':r.kind,'active':r.active,'services':[s.pk for s in r.services.all()],'can_manage_hours':r.pk in managed_resources,'configured':r.resourceopening_set.exists() or r.resourceexception_set.filter(available=True).exists()} for r in resources]})
 
 class OpeningInput(StrictSerializer):
     weekday=serializers.IntegerField(min_value=0,max_value=6)
@@ -477,8 +564,7 @@ class HoursInput(StrictSerializer):
 class Hours(APIView):
     def resource(self,request,pk):
         r=get_object_or_404(AgendaResource,pk=pk)
-        related=list(r.services.values_list('pk',flat=True));managed=set(managed_services(request.user).values_list('pk',flat=True))
-        if not related or not set(related)<=managed:raise PermissionDenied('Los horarios del recurso requieren administración de todos sus servicios.')
+        require_hours_management(request.user, [r])
         return r
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self,request,pk):
@@ -503,24 +589,126 @@ class Hours(APIView):
         for service in r.services.all():audit(request.user,'hours.changed',service=service,reason=v['reason'],details={'resource':r.pk,'previous':json.loads(json.dumps(before,cls=DjangoJSONEncoder)),'openings':json.loads(json.dumps(v['openings'],cls=DjangoJSONEncoder)),'exceptions':json.loads(json.dumps(v['exceptions'],cls=DjangoJSONEncoder))})
         return finish(request.user,v,digest,{'revision':r.etag})
 
+
+class BlockInput(Slot):
+    resources = serializers.ListField(child=serializers.IntegerField(min_value=1), min_length=1, max_length=20)
+    reason = serializers.CharField(max_length=500)
+    client_key = serializers.UUIDField()
+
+    def validate(self, values):
+        if values['ends'] <= values['starts']:
+            raise ValidationError('El fin debe ser posterior al inicio.')
+        values['resources'] = sorted(set(values['resources']))
+        return values
+
+
+def audit_block(actor, action, block, resource):
+    details = {'block': block.pk, 'resource': resource.pk,
+               'starts': block.starts.isoformat(), 'ends': block.ends.isoformat()}
+    for service in resource.services.all():
+        audit(actor, action, service=service, reason=block.reason, details=details)
+
+
+class CalendarBlocks(APIView):
+    @extend_schema(request=BlockInput, responses={201: OpenApiTypes.OBJECT})
+    @transaction.atomic
+    def post(self, request):
+        values = parse(BlockInput, request)
+        resources = AgendaResource.objects.filter(pk__in=values['resources']).order_by('pk')
+        initial = list(resources)
+        if len(initial) != len(values['resources']):
+            raise ValidationError('Seleccione recursos activos de una misma sede.')
+        require_hours_management(request.user, initial)
+        digest, previous = operation(request.user, values, 'blocks.create')
+        if previous is not None:
+            return private(previous)
+        now = timezone.now()
+        start, end = values['starts'], values['ends']
+        if end <= now or end > now + timedelta(days=366):
+            raise ValidationError('El bloqueo debe terminar dentro de los próximos doce meses.')
+
+        list(School.objects.select_for_update().filter(pk__in={r.school_id for r in initial}).order_by('pk'))
+        locked = list(resources.select_for_update())
+        if len(locked) != len(initial) or len({r.site_id for r in locked}) != 1 or any(not r.active for r in locked):
+            raise ValidationError('Seleccione recursos activos de una misma sede.')
+        require_hours_management(request.user, locked)
+        if ResourceException.objects.filter(resource__in=locked, available=False, starts__lt=end, ends__gt=start).exists():
+            raise ValidationError('Ya hay un bloqueo en parte de este horario para alguno de los recursos.')
+        conflicts = {'resources__in': locked, 'starts__lt': end, 'ends__gt': max(start, now)}
+        modern = active(CalendarSession.objects.filter(**conflicts))
+        legacy = AppointmentProposal.objects.filter(**conflicts).filter(
+            Q(status='accepted') | Q(status='held', expires_at__gt=now))
+        if modern.exists() or legacy.exists():
+            raise ValidationError('El horario afecta una cita o propuesta vigente. Resuélvala antes de bloquearlo.')
+        blocks = []
+        for resource in locked:
+            block = ResourceException.objects.create(
+                resource=resource, starts=start, ends=end, reason=values['reason'], created_by=request.user)
+            resource.etag += 1
+            resource.save(update_fields=['etag'])
+            audit_block(request.user, 'block.created', block, resource)
+            blocks.append(block.pk)
+        return finish(request.user, values, digest, {'blocks': blocks})
+
+
+class CalendarBlockDetail(APIView):
+    @extend_schema(responses={204: None})
+    @transaction.atomic
+    def delete(self, request, pk):
+        ensure_writable()
+        initial = get_object_or_404(ResourceException.objects.select_related('resource'), pk=pk, available=False)
+        require_hours_management(request.user, [initial.resource])
+        School.objects.select_for_update().get(pk=initial.resource.school_id)
+        resource = AgendaResource.objects.select_for_update().get(pk=initial.resource_id)
+        require_hours_management(request.user, [resource])
+        block = get_object_or_404(ResourceException, pk=pk, resource=resource, available=False)
+        audit_block(request.user, 'block.removed', block, resource)
+        block.delete()
+        resource.etag += 1
+        resource.save(update_fields=['etag'])
+        return private(None, 204)
+
+
 class AvailabilityInput(StrictSerializer):
     service=serializers.IntegerField(min_value=1)
-    person=serializers.IntegerField(min_value=1)
+    person=serializers.IntegerField(min_value=1,required=False)
+    request=serializers.UUIDField(required=False)
+    followup=serializers.UUIDField(required=False)
     site=serializers.IntegerField(min_value=1)
     resources=serializers.ListField(child=serializers.IntegerField(min_value=1),min_length=1,max_length=20)
     starts=serializers.DateTimeField()
     duration=serializers.IntegerField(min_value=1,max_value=480)
+    def validate(self,v):
+        if sum(key in v for key in ('person','request','followup'))!=1:raise ValidationError('Seleccione persona, solicitud o seguimiento.')
+        return v
 class Availability(APIView):
     @extend_schema(request=AvailabilityInput,responses=OpenApiTypes.OBJECT)
     @transaction.atomic
     def post(self,request):
         v=parse(AvailabilityInput,request);s=get_object_or_404(visible_services(request.user),pk=v['service'])
         if not can_operate(request.user,s):raise PermissionDenied()
-        p=get_object_or_404(CalendarPerson,pk=v['person'],school_id=s.school_id);lock_scope(p,s)
-        candidates=[];start=max(v['starts'],timezone.now()+timedelta(minutes=1))
+        if not set(v['resources']).issubset(usable_resources(s).filter(site_id=v['site']).values_list('pk',flat=True)):
+            raise ValidationError('Seleccione recursos activos del servicio y de la misma sede.')
+        if 'request' in v:
+            source=get_object_or_404(AppointmentRequest,public_id=v['request'],service=s,status__in=['pending','information'])
+            p=CalendarPerson.objects.filter(school_id=s.school_id,profile_id=source.patient_id).first()
+            if p is None:p=CalendarPerson(school_id=s.school_id,profile_id=source.patient_id)
+        elif 'followup' in v:
+            p=get_object_or_404(pending_followups().select_related('source__person'),public_id=v['followup'],source__service=s).source.person
+        else:p=get_object_or_404(CalendarPerson,pk=v['person'],school_id=s.school_id)
+        candidates=[]
+        minimum=timezone.now()+timedelta(minutes=1)
+        start=v['starts']
+        if start<minimum:
+            site_zone=ZoneInfo(usable_resources(s).filter(site_id=v['site']).values_list('site__timezone',flat=True).first())
+            initial=minimum.astimezone(site_zone)
+            start=initial.replace(second=0,microsecond=0)+timedelta(minutes=15-initial.minute%15)
         for i in range(7*24*4):
             a=start+timedelta(minutes=15*i);b=a+timedelta(minutes=v['duration'])
-            try:validate_slot(s,p,v['site'],v['resources'],a,b)
+            try:
+                validate_slot(s,p,v['site'],v['resources'],a,b,lock=False)
+                from .clinical_coordination import coordination_guard
+                coordination_guard(s,p,v['site'],a,b,False)
             except ValidationError:continue
             candidates.append({'starts':a,'ends':b})
             if len(candidates)==8:break
@@ -570,8 +758,8 @@ class LegacyCalendarAction(APIView):
             source=AppointmentRequest.objects.select_for_update().get(pk=source.pk);p=AppointmentProposal.objects.select_for_update().get(pk=pk)
             if source.etag!=v['revision']:raise Conflict()
             if not v['reason']:raise ValidationError('Indique motivo.')
-            contact=v.get('acceptance',{})
-            if v['action'] in ['reschedule','cancel','accept'] and (not contact or v['channel'] not in ['phone','in_person'] or contact['channel']!=v['channel']):raise ValidationError('Registre el canal y la persona que solicitó la gestión.')
+            contact=change_contact(v,person_name(source.patient.user))
+            if contact_required(v) and (not contact or v['channel'] not in ['phone','in_person'] or contact['channel']!=v['channel']):raise ValidationError('Registre el canal y la persona que solicitó la gestión.')
             if v['action']=='reschedule':
                 if p.status!='accepted' or p.starts<=timezone.now():raise ValidationError('Sólo puede reprogramar una cita futura confirmada.')
                 if active(CalendarSession.objects.filter(replaces_legacy=p,status='held')).exists():raise ValidationError('Ya existe una alternativa pendiente.')
@@ -601,7 +789,9 @@ class LegacyCalendarAction(APIView):
                 val=AgendaActionInput(data=payload);val.is_valid(raise_exception=True)
                 response=perform(request,source,True,payload=val.validated_data)
                 # Preserve the actual channel rather than labeling in-person as phone/account.
-                e=source.events.get(actor=request.user,client_key=v['client_key']);e.channel=v['channel'];e.details={**e.details,'contact':json.loads(json.dumps(contact,cls=DjangoJSONEncoder))};e.save(update_fields=['channel','details'])
+                e=source.events.get(actor=request.user,client_key=v['client_key']);e.channel=v['channel'];e.details={**e.details,'contact':json.loads(json.dumps(contact,cls=DjangoJSONEncoder))}
+                if action=='accept_phone' and v['channel']=='in_person':e.message='Cita confirmada en persona.'
+                e.save(update_fields=['channel','details','message'])
                 if action=='accept_phone':p.refresh_from_db();p.acceptance_channel=v['channel'];p.save(update_fields=['acceptance_channel'])
                 result={'legacy':True,'recorded':True}
             return finish(request.user,v,digest,result)

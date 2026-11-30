@@ -19,7 +19,7 @@ export async function api<T>(
       .json()
       .catch(() => ({ detail: "No se pudo conectar. Intente de nuevo." }));
     throw new Error(
-      r.status === 409
+      r.status === 409 && !Array.isArray(e?.conflicts)
         ? "Hay cambios de otra persona. Su texto sigue en pantalla; cópielo y recargue para comparar."
         : JSON.stringify(e),
     );

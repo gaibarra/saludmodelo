@@ -18,19 +18,11 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
     .fill(process.env.E2E_PASSWORD!);
   await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
   await page
-    .getByRole("button", { name: "Solicitar servicios", exact: true })
+    .getByRole("button", { name: "Solicitar cita", exact: true })
     .click();
-  await page
-    .getByLabel("Servicio de ensayo odontologia", { exact: true })
-    .check();
-  await page
-    .getByLabel("Motivo general, sin historia clínica")
-    .fill("Consulta inicial");
-  await page.getByLabel("Disponibilidad preferida").fill("Tardes");
-  await page.getByRole("button", { name: "Revisar solicitudes" }).click();
-  await page
-    .getByRole("button", { name: "Enviar solicitudes", exact: true })
-    .click();
+  await page.getByRole("combobox", { name: "Servicio", exact: true })
+    .selectOption({ label: "Servicio de ensayo odontologia" });
+  await page.getByRole("button", { name: "Enviar solicitud", exact: true }).click();
   await page
     .getByRole("button", { name: "Ver solicitud", exact: true })
     .click();
@@ -137,17 +129,15 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
         exact: true,
       })
       .click();
-    // datetime-local minutes would precede the proposal; explicitly include seconds.
-    const callTime = await staff.evaluate(() => {
-      const d = new Date();
-      d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-      return d.toISOString().slice(0, 19);
-    });
-    await card.getByLabel("Fecha y hora de llamada").fill(callTime);
+    await expect(
+      card.getByText("La fecha y hora de la llamada se registran al confirmar."),
+    ).toBeVisible();
+    await expect(card.getByLabel("Fecha y hora de llamada")).toHaveCount(0);
+    await expect(card.getByLabel("Motivo o mensaje")).toHaveCount(0);
+    await expect(
+      card.getByLabel("Observación de aceptación expresa"),
+    ).toHaveCount(0);
     await card.getByLabel("Persona que aceptó la cita").fill("Usuario titular");
-    await card
-      .getByLabel("Observación de aceptación expresa")
-      .fill("Aceptó expresamente fecha, hora y sede");
     await card
       .getByLabel(
         "Hablé con el usuario y aceptó expresamente esta fecha, hora y sede.",
@@ -171,7 +161,7 @@ test("agenda: propuesta, aceptación en cuenta y telefónica con historial", asy
       .click();
     await expect(own).toContainText("Cambio de disponibilidad");
     await expect(own).toContainText("Sustituye propuesta");
-    await own.screenshot({ path: "../docs/capturas/portal-agenda-0.45.1.png" });
+    await own.screenshot({ path: "test-results/portal-agenda.png" });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(
       await page.evaluate(

@@ -47,6 +47,7 @@ export type Appointment = {
   preferred_site?: number | null;
   preferred_site_name: string;
   preferred_day: string | null;
+  preferred_time?: string | null;
   status: string;
   reason: string;
   availability: string;
@@ -199,8 +200,8 @@ export function AppointmentCard({
     const v: Record<string, unknown> = {
       version: actionVersion,
       action,
-      message: f.get("message") || "",
     };
+    if (action !== "accept_phone") v.message = f.get("message") || "";
     if (action === "propose")
       Object.assign(v, {
         starts: new Date(String(f.get("starts"))).toISOString(),
@@ -210,15 +211,16 @@ export function AppointmentCard({
         instructions: f.get("instructions") || "",
       });
     if (action === "accept" || action === "accept_phone") v.proposal = p?.id;
-    if (action === "accept_phone" || action === "contact")
+    if (action === "accept_phone")
+      Object.assign(v, {
+        contact_person: f.get("contact_person"),
+        contact_result: f.get("contact_result"),
+      });
+    if (action === "contact")
       Object.assign(v, {
         contact_at: new Date(String(f.get("contact_at"))).toISOString(),
         contact_person: f.get("contact_person"),
-        contact_result:
-          action === "accept_phone" ? "accepted" : f.get("contact_result"),
-        ...(action === "accept_phone"
-          ? { acceptance_note: f.get("acceptance_note") }
-          : {}),
+        contact_result: f.get("contact_result"),
       });
     const body = JSON.stringify(v);
     if (key.current?.body !== body)
@@ -278,6 +280,7 @@ export function AppointmentCard({
       <p>
         Sede preferida: {row.preferred_site_name}
         {row.preferred_day ? ` · Día preferido: ${row.preferred_day}` : ""}
+        {row.preferred_time ? ` · Hora preferida: ${row.preferred_time.slice(0, 5)}` : ""}
       </p>
       {row.reason && <p>Motivo general: {row.reason}</p>}
       {row.availability && <p>Disponibilidad: {row.availability}</p>}
@@ -316,6 +319,8 @@ export function AppointmentCard({
               Aceptación:{" "}
               {p.acceptance_channel === "phone"
                 ? "por teléfono"
+                : p.acceptance_channel === "in_person"
+                  ? "en persona"
                 : "desde la cuenta"}{" "}
               · {new Date(p.accepted_at).toLocaleString("es-MX")}
             </p>
@@ -447,23 +452,20 @@ export function AppointmentCard({
                     fecha, hora, duración y sede de esta propuesta.
                   </label>
                 )}
-                <label>
-                  {action === "note" ? "Nota interna" : "Motivo o mensaje"}
-                  <textarea
-                    name="message"
-                    maxLength={2000}
-                    required={
-                      ![
-                        "accept",
-                        "accept_phone",
-                        "propose",
-                        "attended",
-                        "absent",
-                      ].includes(action) ||
-                      ["attended", "absent"].includes(row.status)
-                    }
-                  />
-                </label>
+                {action !== "accept_phone" && (
+                  <label>
+                    {action === "note" ? "Nota interna" : "Motivo o mensaje"}
+                    <textarea
+                      name="message"
+                      maxLength={2000}
+                      required={
+                        !["accept", "propose", "attended", "absent"].includes(
+                          action,
+                        ) || ["attended", "absent"].includes(row.status)
+                      }
+                    />
+                  </label>
+                )}
                 {action === "propose" && (
                   <>
                     <p>
@@ -516,12 +518,33 @@ export function AppointmentCard({
                     </label>
                   </>
                 )}
-                {["accept_phone", "contact"].includes(action) && (
+                {action === "accept_phone" && (
                   <>
                     <p>
-                      {action === "accept_phone"
-                        ? "Revisa la propuesta y registra la llamada en la que el usuario aceptó. La cita quedará confirmada al guardar."
-                        : "Registrar una llamada no confirma la cita. Si el usuario aceptó una propuesta vigente, utiliza «Confirmar aceptación por teléfono»."}
+                      La fecha y hora de la llamada se registran al confirmar.
+                    </p>
+                    <label>
+                      Persona que aceptó la cita
+                      <input name="contact_person" maxLength={150} required />
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        name="contact_result"
+                        value="accepted"
+                        required
+                      />
+                      Hablé con el usuario y aceptó expresamente esta fecha,
+                      hora y sede.
+                    </label>
+                  </>
+                )}
+                {action === "contact" && (
+                  <>
+                    <p>
+                      Registrar una llamada no confirma la cita. Si el usuario
+                      aceptó una propuesta vigente, utiliza «Confirmar
+                      aceptación por teléfono».
                     </p>
                     <label>
                       Fecha y hora de llamada
@@ -533,38 +556,18 @@ export function AppointmentCard({
                       />
                     </label>
                     <label>
-                      {action === "accept_phone"
-                        ? "Persona que aceptó la cita"
-                        : "Persona contactada (o destinatario si no respondió)"}
+                      Persona contactada (o destinatario si no respondió)
                       <input name="contact_person" maxLength={150} required />
                     </label>
-                    {action === "contact" ? (
-                      <label>
-                        Resultado
-                        <select aria-label="Resultado" name="contact_result">
-                          <option value="no_answer">No respondió</option>
-                          <option value="contacted">
-                            Contacto realizado, sin aceptación
-                          </option>
-                        </select>
-                      </label>
-                    ) : (
-                      <>
-                        <label>
-                          Observación de aceptación expresa
-                          <textarea
-                            name="acceptance_note"
-                            maxLength={500}
-                            required
-                          />
-                        </label>
-                        <label>
-                          <input type="checkbox" required />
-                          Hablé con el usuario y aceptó expresamente esta fecha,
-                          hora y sede.
-                        </label>
-                      </>
-                    )}
+                    <label>
+                      Resultado
+                      <select aria-label="Resultado" name="contact_result">
+                        <option value="no_answer">No respondió</option>
+                        <option value="contacted">
+                          Contacto realizado, sin aceptación
+                        </option>
+                      </select>
+                    </label>
                   </>
                 )}
                 {action === "cancel" && (

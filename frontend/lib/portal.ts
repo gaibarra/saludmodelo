@@ -1,7 +1,16 @@
+function validationMessage(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object") {
+    return Object.values(value).map(validationMessage).filter(Boolean).join(" ");
+  }
+  return "";
+}
+
 export function friendlyError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   try {
     const data = JSON.parse(message);
+    if (typeof data === "string") return data;
     const labels: Record<string, string> = {
       phone: "Teléfono",
       email: "Correo",
@@ -16,7 +25,7 @@ export function friendlyError(error: unknown): string {
       .filter(([k]) => k !== "conflicting_request")
       .map(
         ([k, v]) =>
-          `${labels[k] ? labels[k] + ": " : ""}${Array.isArray(v) ? v.join(" ") : v}`,
+          `${labels[k] ? labels[k] + ": " : ""}${validationMessage(v)}`,
       )
       .join(" ");
   } catch {

@@ -5,7 +5,7 @@ from django.test import TestCase,override_settings
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
-from .models import Institution,Campus,Site,Service,RoleAssignment,PatientProfile,AppointmentRequest,School,SchoolMember,AgendaResource
+from .models import Institution,Campus,Site,Service,RoleAssignment,PatientProfile,AppointmentRequest,School,SchoolMember,AgendaResource,ResourceException
 
 @override_settings(PATIENT_PORTAL_ENABLED=True)
 class PatientPortalTests(TestCase):
@@ -23,6 +23,10 @@ class PatientPortalTests(TestCase):
             service.school=school;service.save()
             SchoolMember.objects.create(user=user,school=school)
             resource=AgendaResource.objects.create(school=school,site=site,name='Recurso aislado',kind='room');resource.services.add(service)
+            ResourceException.objects.create(
+                resource=resource, starts=timezone.now(), ends=timezone.now()+timedelta(days=15),
+                available=True, reason='Disponibilidad de ensayo', created_by=user,
+            )
             RoleAssignment.objects.create(user=user,service=service,role='scheduler',starts=timezone.localdate()-timedelta(days=1),ends=timezone.localdate()+timedelta(days=30),approved_by=self.staff if user==self.other_staff else self.other_staff)
         self.client=APIClient(enforce_csrf_checks=True)
 

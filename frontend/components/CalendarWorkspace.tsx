@@ -1,7 +1,8 @@
 "use client";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { createPortal } from "react-dom";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
@@ -11,6 +12,7 @@ import luxonPlugin from "@fullcalendar/luxon3";
 import es from "@fullcalendar/core/locales/es";
 import { DateTime } from "luxon";
 import { api, setCsrf } from "../lib/api";
+import { calendarTime, scheduleHours, slotMinutes, type TimedInterval, type WeeklyOpening } from "../lib/calendarHours";
 import { friendlyError } from "../lib/portal";
 import "../app/calendario/calendar.css";
 import { appointmentOrder, AppointmentOrderFields, coordinationPath, OtherServices, suggest, SuggestedSlot } from "./clinical/Coordination";
@@ -43,6 +45,7 @@ type Resource = {
   services: number[];
   configured: boolean;
   active: boolean;
+  can_manage_hours: boolean;
 };
 type Entry = {
   id: string;
@@ -66,19 +69,23 @@ type Entry = {
   instructions?: string;
   replaces?: string;
 };
+type ResourceBlock = TimedInterval & {
+  id: number;
+  resource_id: number;
+  available: boolean;
+  reason?: string;
+};
+type BlockDraft = { starts: string; ends?: string; block?: ResourceBlock };
+type EventPreview = {
+  anchor: HTMLElement;
+  title: string;
+  time: string;
+  summary: string;
+  site?: string;
+};
 type Board = {
-  openings: {
-    resource_id: number;
-    weekday: number;
-    starts: string;
-    ends: string;
-  }[];
-  blocks: {
-    resource_id: number;
-    starts: string;
-    ends: string;
-    available: boolean;
-  }[];
+  openings: WeeklyOpening[];
+  blocks: ResourceBlock[];
   results: Entry[];
   services: Service[];
   resources: Resource[];
@@ -89,7 +96,12 @@ type BookingDraft = {
   date: string;
   request?: string;
   service?: number;
-  confirmation?: { name?: string; preferredSite?: number | null };
+  requestDetails?: { row: Appointment };
+  followup?: Followup;
+};
+type Followup = {
+  id: string; name: string; service: number; service_name: string; site: number; site_name: string;
+  timezone: string; starts: string; duration: number; accepted: boolean; resources: number[]; person: number;
 };
 const names: Record<string, string> = {
   held: "Propuesta pendiente",
@@ -132,6 +144,54 @@ const weekdays = [
   "Domingo",
 ];
 const uid = () => crypto.randomUUID();
+function eventTime(start: string, end: string, zone: string) {
+  const from = DateTime.fromISO(start, { zone, locale: "es-MX" });
+  const to = DateTime.fromISO(end, { zone, locale: "es-MX" });
+  const fromLabel = from.toFormat("d LLL yyyy · HH:mm");
+  return `${fromLabel} – ${to.toFormat(from.hasSame(to, "day") ? "HH:mm" : "d LLL yyyy · HH:mm")}`;
+}
+
+function EventPreviewCard({
+  preview, hold, release,
+}: {
+  preview: EventPreview;
+  hold: () => void;
+  release: () => void;
+}) {
+  const card = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = card.current;
+    if (!element || !preview.anchor.isConnected) return;
+    const anchor = preview.anchor.getBoundingClientRect();
+    const { width, height } = element.getBoundingClientRect();
+    const margin = 12;
+    const gap = 6;
+    const maxLeft = document.documentElement.clientWidth - width - margin;
+    const maxTop = document.documentElement.clientHeight - height - margin;
+    let left = anchor.right + gap;
+    let top = anchor.top;
+    if (left > maxLeft) {
+      left = anchor.left - width - gap;
+      if (left < margin) {
+        left = anchor.left;
+        top = anchor.bottom + gap <= maxTop ? anchor.bottom + gap : anchor.top - height - gap;
+      }
+    }
+    element.style.left = `${Math.max(margin, Math.min(left, maxLeft))}px`;
+    element.style.top = `${Math.max(margin, Math.min(top, maxTop))}px`;
+    element.style.visibility = "visible";
+  }, [preview]);
+  return createPortal(
+    <div ref={card} className="cal-event-preview" aria-hidden="true"
+      onPointerEnter={hold} onPointerLeave={release}>
+      <strong>{preview.title}</strong>
+      <span>{preview.time}</span>
+      <span>{preview.summary}</span>
+      {preview.site && <span>{preview.site}</span>}
+    </div>,
+    document.body,
+  );
+}
 function local(value: string, zone: string) {
   return DateTime.fromISO(value, { zone }).toFormat("yyyy-MM-dd'T'HH:mm");
 }
@@ -149,70 +209,59 @@ function nextBookingHour(zone: string) {
       : hour;
   return start.toFormat("yyyy-MM-dd'T'HH:mm");
 }
+function requestStart(zone: string, preferredDay: string | null, preferredTime?: string | null) {
+  const next = nextBookingHour(zone);
+  return preferredDay ? `${preferredDay}T${preferredTime?.slice(0, 5) || next.slice(11)}` : next;
+}
 function singleResource(resources: Resource[]) {
   return resources.length === 1 ? [resources[0].id] : [];
 }
-function ContactFields({ zone, chooseChannel = false }: { zone: string; chooseChannel?: boolean }) {
+function AcceptanceFields() {
+  const [representative, setRepresentative] = useState(false);
   return (
     <fieldset>
-      <legend>Quién solicita o acepta</legend>
+      <legend>Aceptación o contacto</legend>
       <label>
-        Canal
-        <select name="channel" required={chooseChannel} defaultValue={chooseChannel ? "" : "phone"}>
-          {chooseChannel && <option value="">Seleccionar canal</option>}
-          <option value="phone">Teléfono</option>
+        Canal de aceptación
+        <select name="channel" defaultValue="">
+          <option value="">Seleccionar canal</option>
           <option value="in_person">Presencial</option>
+          <option value="phone">Teléfono</option>
         </select>
       </label>
-      <label>
-        Fecha y hora del contacto
-        <input
-          type="datetime-local"
-          name="contact_at"
-          defaultValue={DateTime.now()
-            .setZone(zone)
-            .toFormat("yyyy-MM-dd'T'HH:mm")}
-          required
-        />
-      </label>
-      <label>
-        Persona contactada
-        <input name="contact_person" maxLength={150} required />
-      </label>
-      <label className="cal-check">
-        <input type="checkbox" name="representative" />
-        Es familiar o cuidador
-      </label>
-      <label>
-        Relación (si es representante)
-        <input name="relationship" maxLength={100} />
-      </label>
-      <label>
-        Cómo se comprobó su autorización (si es representante)
-        <input name="authorization" maxLength={500} />
-      </label>
-      <label>
-        Observación de la gestión
-        <textarea name="contact_note" maxLength={500} required />
-      </label>
+      <details>
+        <summary>Interviene un representante</summary>
+        <label className="cal-check">
+          <input name="representative" type="checkbox" checked={representative}
+            onChange={(event) => setRepresentative(event.target.checked)} />
+          Registrar a un representante
+        </label>
+        {representative && <>
+          <label>Nombre del representante<input name="contact_person" maxLength={150} /></label>
+          <label>Relación con la persona<input name="relationship" maxLength={100} /></label>
+          <label>Cómo se comprobó su autorización<input name="authorization" maxLength={500} /></label>
+        </>}
+      </details>
     </fieldset>
   );
 }
-function contact(f: FormData, zone: string) {
+function representativeDetails(fields: FormData) {
   return {
-    channel: String(f.get("channel")),
-    contact_at: iso(String(f.get("contact_at")), zone),
-    contact_person: String(f.get("contact_person")),
-    representative: f.has("representative"),
-    relationship: String(f.get("relationship") || ""),
-    authorization: String(f.get("authorization") || ""),
-    note: String(f.get("contact_note")),
+    contact_person: fields.get("contact_person"),
+    relationship: fields.get("relationship"),
+    authorization: fields.get("authorization"),
   };
 }
 export default function CalendarWorkspace() {
   const calendar = useRef<FullCalendar>(null);
-  const requestTarget = useSearchParams().get("solicitud");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestTarget = searchParams.get("solicitud");
+  const followupTarget = searchParams.get("seguimiento");
+  const confirmRequest = searchParams.get("modo") !== "agendar";
   const [board, setBoard] = useState<Board>();
+  const [followups, setFollowups] = useState<Followup[]>([]);
+  const [followupsError, setFollowupsError] = useState("");
   const [range, setRange] = useState({
     start: DateTime.now().startOf("week").toISO()!,
     end: DateTime.now().endOf("week").toISO()!,
@@ -228,19 +277,52 @@ export default function CalendarWorkspace() {
   const [selected, setSelected] = useState<Entry>(),
     [draft, setDraft] = useState<BookingDraft>(),
     [hours, setHours] = useState<Resource>();
-  const [requestError, setRequestError] = useState("");
   const [move, setMove] = useState<{ starts: string; ends: string }>();
   const [view, setView] = useState("timeGridWeek");
+  const [fullDay, setFullDay] = useState(false);
+  const [blockDraft, setBlockDraft] = useState<BlockDraft>();
+  const [preview, setPreview] = useState<EventPreview>();
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const holdPreview = useCallback(() => clearTimeout(previewTimer.current), []);
+  const dismissPreview = useCallback(() => {
+    holdPreview();
+    setPreview(undefined);
+  }, [holdPreview]);
+  function releasePreview() {
+    holdPreview();
+    previewTimer.current = setTimeout(() => setPreview(undefined), 200);
+  }
   const generation = useRef(0);
-  const drawerOpen = !!(draft || selected || hours);
+  const drawerOpen = !requestTarget && !followupTarget && !!(draft || selected || hours || blockDraft);
+  useEffect(() => {
+    dismissPreview();
+    return holdPreview;
+  }, [dismissPreview, holdPreview, drawerOpen, fullDay, range, view, service, site, resource, query, requestTarget, followupTarget]);
+  useEffect(() => {
+    if (!preview) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dismissPreview();
+    };
+    document.addEventListener("keydown", escape);
+    window.addEventListener("resize", dismissPreview);
+    window.addEventListener("scroll", dismissPreview, true);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", dismissPreview);
+      window.removeEventListener("scroll", dismissPreview, true);
+    };
+  }, [preview, dismissPreview]);
   const closeDrawer = useCallback(() => {
     setDraft(undefined);
     setSelected(undefined);
     setHours(undefined);
     setMove(undefined);
+    setBlockDraft(undefined);
     const url = new URL(window.location.href);
-    if (url.searchParams.has("solicitud")) {
+    if (url.searchParams.has("solicitud") || url.searchParams.has("seguimiento")) {
       url.searchParams.delete("solicitud");
+      url.searchParams.delete("seguimiento");
+      url.searchParams.delete("modo");
       window.history.replaceState(null, "", url);
     }
   }, []);
@@ -257,10 +339,47 @@ export default function CalendarWorkspace() {
       previous?.focus();
     };
   }, [drawerOpen, closeDrawer]);
-  const zone =
-    board?.resources.find((r) => String(r.id) === resource)?.timezone ||
-    board?.resources.find((r) => String(r.site) === site)?.timezone ||
-    "America/Merida";
+  const displayResources = useMemo(() => (board?.resources || []).filter((item) =>
+    (!site || String(item.site) === site) &&
+    (!resource || String(item.id) === resource) &&
+    (!service || item.services.includes(Number(service))),
+  ), [board, resource, service, site]);
+  const resourceZones = new Set(displayResources.map((item) => item.timezone));
+  const zone = resourceZones.size === 1 ? displayResources[0].timezone : "America/Merida";
+  const timeGrid = view.startsWith("timeGrid");
+  const compact = timeGrid && !fullDay;
+  const schedule = useMemo(() => {
+    const activeResources = displayResources.filter((item) => item.active);
+    const resourceIds = new Set(activeResources.map((item) => item.id));
+    const extra = board?.blocks.filter((item) => item.available && resourceIds.has(item.resource_id));
+    return scheduleHours(range, zone, activeResources, timeGrid ? board?.openings || [] : [],
+      timeGrid ? extra || [] : [], timeGrid ? board?.results || [] : []);
+  }, [board, displayResources, range, timeGrid, zone]);
+  const manageableResources = displayResources.filter((item) => item.active && item.can_manage_hours);
+  const calendarEvents = useMemo(() => [
+    ...(board?.results || []).map((entry) => ({
+      id: entry.id,
+      title: entry.title,
+      start: entry.starts,
+      end: entry.ends,
+      classNames: ["cal-state-" + entry.status],
+      editable: entry.can_operate && entry.status === "confirmed" &&
+        DateTime.fromISO(entry.starts) > DateTime.now(),
+      extendedProps: { entry },
+    })),
+    ...(board?.blocks || []).filter((block) =>
+      !block.available && displayResources.some((item) => item.id === block.resource_id) &&
+      (!compact || schedule.overlapsAttendance(block)),
+    ).map((block) => ({
+      id: "block-" + block.id,
+      title: block.reason || "Horario bloqueado",
+      start: block.starts,
+      end: block.ends,
+      classNames: ["cal-state-blocked"],
+      editable: false,
+      extendedProps: { block },
+    })),
+  ], [board, compact, displayResources, schedule]);
   const refresh = useCallback(async () => {
     if (!ready) return;
     const token = ++generation.current;
@@ -298,35 +417,6 @@ export default function CalendarWorkspace() {
       .catch((e) => setError(String(e)));
   }, []);
   useEffect(() => {
-    if (!ready || !requestTarget) return;
-    let active = true;
-    setRequestError("");
-    api<{ results: Appointment[] }>(
-      `staff/appointments/?${new URLSearchParams({ request: requestTarget })}`,
-    )
-      .then(({ results: [row] }) => {
-        if (!active) return;
-        if (!row?.can_operate || !row.service_id ||
-            !["pending", "information"].includes(row.status)) {
-          setRequestError("Esta solicitud ya no está disponible para agendar. Revisa su estado en la ficha.");
-          return;
-        }
-        setSelected(undefined);
-        setHours(undefined);
-        setMove(undefined);
-        setDraft({
-          request: row.id,
-          service: row.service_id,
-          date: "",
-          confirmation: { name: row.patient_name, preferredSite: row.preferred_site },
-        });
-      })
-      .catch(() => {
-        if (active) setRequestError("No se pudo abrir la solicitud. Verifica tu acceso desde la ficha.");
-      });
-    return () => { active = false; };
-  }, [ready, requestTarget]);
-  useEffect(() => {
     refresh();
     const listener = () => {
       if (document.visibilityState === "visible") refresh();
@@ -340,6 +430,33 @@ export default function CalendarWorkspace() {
       window.removeEventListener("focus", listener);
     };
   }, [refresh]);
+  const refreshFollowups = useCallback(async () => {
+    try {
+      const result = await api<{ results: Followup[] }>("staff/calendar/followups/");
+      setFollowups(result.results);
+      setFollowupsError("");
+    } catch (failure) {
+      setFollowupsError(friendlyError(failure));
+    }
+  }, []);
+  const canSchedule = !!board?.services.some((item) => item.can_operate);
+  const canScheduleHere = !!board?.services.some((item) =>
+    item.can_operate && (!service || item.id === Number(service)) &&
+    (!resource || displayResources.some((r) => r.services.includes(item.id))),
+  );
+  useEffect(() => {
+    if (!canSchedule) return;
+    void refreshFollowups();
+    const poll = () => {
+      if (document.visibilityState === "visible") void refreshFollowups();
+    };
+    const interval = window.setInterval(poll, 10000);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [canSchedule, refreshFollowups]);
   async function saved(confirmedBooking?: Entry) {
     closeDrawer();
     if (confirmedBooking) {
@@ -347,14 +464,41 @@ export default function CalendarWorkspace() {
       calendar.current?.getApi().gotoDate(confirmedBooking.starts);
     }
     setNotice(confirmedBooking ? "Cita confirmada." : "Cambio guardado. La agenda está actualizada.");
-    await refresh();
+    await Promise.all([refresh(), refreshFollowups()]);
   }
   const open = (e: Entry, m?: { starts: string; ends: string }) => {
+    dismissPreview();
     setDraft(undefined);
     setHours(undefined);
+    setBlockDraft(undefined);
     setSelected(e);
     setMove(m);
   };
+  function openBlock(next: BlockDraft) {
+    dismissPreview();
+    setSelected(undefined);
+    setDraft(undefined);
+    setHours(undefined);
+    setBlockDraft(next);
+  }
+  function chooseTime(start: string, end: string | undefined, allDay: boolean) {
+    if (error) return;
+    if ((!canScheduleHere || (!allDay && !schedule.isOpen(start, end))) && manageableResources.length) {
+      const starts = allDay ? DateTime.fromISO(start, { zone }).set({ hour: 8 }).toISO()! : start;
+      openBlock({ starts, ends: allDay ? undefined : end });
+      return;
+    }
+    if (!canScheduleHere) return;
+    if (!allDay && !schedule.isOpen(start, end)) {
+      setNotice("Fuera del horario de atención.");
+      return;
+    }
+    setSelected(undefined);
+    setHours(undefined);
+    setBlockDraft(undefined);
+    setDraft({ date: local(start, zone), service: service ? Number(service) : undefined });
+  }
+  const visibleFollowups = followups.filter((item) => !service || item.service === Number(service));
   return (
     <main className="cal-shell">
       <header className="cal-header">
@@ -369,6 +513,7 @@ export default function CalendarWorkspace() {
           onClick={() => {
             setSelected(undefined);
             setHours(undefined);
+            setBlockDraft(undefined);
             setDraft({
               date: DateTime.now().setZone(zone).toFormat("yyyy-MM-dd'T'HH:mm"),
             });
@@ -377,14 +522,6 @@ export default function CalendarWorkspace() {
           ＋ Agendar cita
         </button>
       </header>
-      {requestTarget && (requestError ? (
-        <p className="cal-error" role="alert">
-          {requestError}{" "}
-          <Link href={`/solicitudes-servicio?request=${encodeURIComponent(requestTarget)}`}>
-            Volver a la solicitud
-          </Link>
-        </p>
-      ) : (!draft || !board) && <p role="status">Abriendo solicitud…</p>)}
       {error && (
         <div role="alert" className="cal-error">
           {error}
@@ -467,22 +604,13 @@ export default function CalendarWorkspace() {
             />
           </label>
           <h2>
-            Por agendar <span>{board?.pending_count ?? "…"}</span>
+            Por agendar <span>{board ? board.pending_count + visibleFollowups.length : "…"}</span>
           </h2>
           {board?.pending.map((p) => (
             <button
               className="cal-pending"
               key={p.id}
-              onClick={() => {
-                setSelected(undefined);
-                setDraft({
-                  date: DateTime.now()
-                    .setZone(zone)
-                    .toFormat("yyyy-MM-dd'T'HH:mm"),
-                  request: p.id,
-                  service: p.service,
-                });
-              }}
+              onClick={() => router.push(`/calendario?solicitud=${p.id}&modo=agendar`, { scroll: false })}
             >
               {p.name}
               <small>
@@ -490,7 +618,15 @@ export default function CalendarWorkspace() {
               </small>
             </button>
           ))}
-          {board?.pending_count === 0 && <p>No hay solicitudes pendientes.</p>}
+          {visibleFollowups.map((item) => (
+            <button className="cal-pending" key={item.id}
+              onClick={() => router.push(`/calendario?seguimiento=${item.id}`, { scroll: false })}>
+              {item.name}
+              <small>Siguiente cita · {DateTime.fromISO(item.starts).setZone(item.timezone).toFormat("dd/MM HH:mm")} · {item.site_name}</small>
+            </button>
+          ))}
+          {followupsError && <p role="alert">No se pudieron actualizar los pendientes de sala. {followupsError}</p>}
+          {board?.pending_count === 0 && !visibleFollowups.length && !followupsError && <p>No hay solicitudes pendientes.</p>}
           {!!board && board.pending_count > 100 && (
             <Link href="/solicitudes-servicio">
               Consultar todas las solicitudes
@@ -506,15 +642,14 @@ export default function CalendarWorkspace() {
                 {r.name}
                 {!r.configured ? " · Sin horario registrado" : ""}
               </small>
-              {board.services.some(
-                (s) => s.can_configure && r.services.includes(s.id),
-              ) && (
+              {r.can_manage_hours && (
                 <button
                   className="cal-text"
                   onClick={() => {
                     setHours(r);
                     setSelected(undefined);
                     setDraft(undefined);
+                    setBlockDraft(undefined);
                   }}
                 >
                   Horarios y bloqueos
@@ -554,8 +689,28 @@ export default function CalendarWorkspace() {
               <option value="listWeek">Lista semanal</option>
               <option value="listDay">Lista del día</option>
             </select>
+            {timeGrid && (
+              <button type="button" onClick={() => setFullDay(!fullDay)}>
+                {fullDay ? "Mostrar horarios de atención" : "Ver día completo"}
+              </button>
+            )}
+            {!!manageableResources.length && (
+              <button type="button" disabled={!!error} onClick={() => {
+                const now = DateTime.now().setZone(zone);
+                const day = view.endsWith("Day") ? DateTime.fromISO(range.start, { zone }) : now;
+                const start = day.hasSame(now, "day")
+                  ? DateTime.fromISO(nextBookingHour(zone), { zone })
+                  : day.set({ hour: 8, minute: 0 });
+                openBlock({ starts: start.toISO()! });
+              }}>
+                Bloquear horario
+              </button>
+            )}
             <span>{zone}</span>
           </div>
+          {compact && !!board && !schedule.slots.size && (
+            <p className="cal-empty-hours">No hay horarios de atención registrados para este periodo. Puedes ver el día completo.</p>
+          )}
           <FullCalendar
             key={view === "listDay" ? "mobile" : "calendar"}
             ref={calendar}
@@ -573,68 +728,37 @@ export default function CalendarWorkspace() {
             allDaySlot={false}
             height="auto"
             headerToolbar={{ left: "", center: "title", right: "" }}
-            slotDuration="00:15:00"
+            slotDuration={calendarTime(slotMinutes)}
+            slotMinTime={compact ? calendarTime(schedule.first) : "00:00:00"}
+            slotMaxTime={compact ? calendarTime(schedule.end) : "24:00:00"}
+            slotLaneClassNames={({ time }) => compact && time && !schedule.slots.has(time.milliseconds / 60_000)
+              ? ["cal-inactive-slot"] : []}
+            slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
             nowIndicator
+            nowIndicatorClassNames={({ date }) => compact && !schedule.isOpen(date.toISOString())
+              ? ["cal-hidden-now"] : []}
             eventInteractive={false}
-            selectable={!!board?.services.some((s) => s.can_operate) && !error}
+            selectable={(canScheduleHere || !!manageableResources.length) && !error}
             editable={!error}
-            businessHours={
-              resource
-                ? (board?.openings || [])
-                    .filter((x) => x.resource_id === Number(resource))
-                    .map((x) => ({
-                      daysOfWeek: [(x.weekday + 1) % 7],
-                      startTime: x.starts,
-                      endTime: x.ends,
-                    }))
-                : false
-            }
-            events={[
-              ...(board?.results || []).map((e) => ({
-                id: e.id,
-                title: e.title,
-                start: e.starts,
-                end: e.ends,
-                classNames: ["cal-state-" + e.status],
-                editable:
-                  e.can_operate &&
-                  e.status === "confirmed" &&
-                  DateTime.fromISO(e.starts) > DateTime.now(),
-                extendedProps: { entry: e },
-              })),
-              ...(board?.blocks || [])
-                .filter((x) => String(x.resource_id) === resource)
-                .map((x, i) => ({
-                  id: "block-" + i,
-                  start: x.starts,
-                  end: x.ends,
-                  display: "background",
-                  backgroundColor: x.available ? "#b3e4cc" : "#b9c3cc",
-                  editable: false,
-                })),
-            ]}
-            datesSet={(a) => setRange({ start: a.startStr, end: a.endStr })}
-            dateClick={(a) => {
-              if (error || !board?.services.some((s) => s.can_operate)) return;
-              setSelected(undefined);
-              setDraft({
-                date: local(a.dateStr, zone),
-                service: service ? Number(service) : undefined,
-              });
-            }}
+            businessHours={timeGrid && (schedule.businessHours.length ? schedule.businessHours : [{
+              daysOfWeek: [], startTime: "00:00", endTime: "00:15",
+            }])}
+            events={calendarEvents}
+            datesSet={(a) => setRange((previous) => previous.start === a.startStr && previous.end === a.endStr
+              ? previous : { start: a.startStr, end: a.endStr })}
+            dateClick={(a) => chooseTime(a.dateStr, undefined, a.allDay)}
             select={(a) => {
-              if (error || !board?.services.some((s) => s.can_operate)) return;
               calendar.current?.getApi().unselect();
-              setSelected(undefined);
-              setDraft({
-                date: local(a.startStr, zone),
-                service: service ? Number(service) : undefined,
-              });
+              chooseTime(a.startStr, a.endStr, a.allDay);
             }}
             eventClick={(a) => {
+              const block = a.event.extendedProps.block as ResourceBlock | undefined;
+              if (block) openBlock({ starts: block.starts, block });
               if (a.event.extendedProps.entry)
                 open(a.event.extendedProps.entry);
             }}
+            eventDragStart={dismissPreview}
+            eventResizeStart={dismissPreview}
             eventDrop={(a) => {
               const e = a.event.extendedProps.entry;
               const m = { starts: a.event.startStr, ends: a.event.endStr };
@@ -647,37 +771,53 @@ export default function CalendarWorkspace() {
               a.revert();
               open(e, m);
             }}
-            eventContent={(a) =>
-              !a.event.extendedProps.entry ? null : (
+            eventContent={(a) => {
+              const block = a.event.extendedProps.block as ResourceBlock | undefined;
+              const entry = a.event.extendedProps.entry as Entry | undefined;
+              const item = entry || block;
+              if (!item) return null;
+              const blockResource = block && displayResources.find((r) => r.id === block.resource_id);
+              const status = entry ? names[entry.status] || entry.status : "Bloqueado";
+              const detail = entry?.origin ? channels[entry.origin] : blockResource?.name;
+              const time = eventTime(item.starts, item.ends, zone);
+              const summary = [status, detail].filter(Boolean).join(" · ");
+              function show(anchor: HTMLElement) {
+                holdPreview();
+                setPreview({
+                  anchor, title: a.event.title, time, summary,
+                  site: entry?.site_name || blockResource?.site_name,
+                });
+              }
+              return (
                 <div
                   className="cal-event"
                   role="button"
                   tabIndex={0}
-                  aria-label={`${a.event.title}, ${names[a.event.extendedProps.entry.status] || a.event.extendedProps.entry.status}`}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      open(a.event.extendedProps.entry);
+                  aria-label={`${a.event.title}, ${blockResource ? blockResource.name : status}`}
+                  aria-description={`${time}. ${summary}`}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === "mouse") show(event.currentTarget);
+                  }}
+                  onPointerLeave={(event) => {
+                    if (!event.currentTarget.matches(":focus-visible")) releasePreview();
+                  }}
+                  onFocus={(event) => show(event.currentTarget)}
+                  onBlur={dismissPreview}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (entry) open(entry);
+                      if (block) openBlock({ starts: block.starts, block });
                     }
                   }}
                 >
-                  <b>
-                    {a.timeText} {a.event.title}
-                  </b>
-                  <small>
-                    {names[a.event.extendedProps.entry.status] ||
-                      a.event.extendedProps.entry.status}{" "}
-                    ·{" "}
-                    {a.event.extendedProps.entry.origin === "phone"
-                      ? "☎"
-                      : a.event.extendedProps.entry.origin === "in_person"
-                        ? "Presencial"
-                        : "Cuenta"}
-                  </small>
+                  {a.timeText && <span className="cal-event-time">{a.timeText}</span>}
+                  <strong>{a.event.title}</strong>
+                  <small>{summary}</small>
                 </div>
-              )
-            }
+              );
+            }}
           />
           <div className="cal-legend">
             <span>● Confirmada</span>
@@ -685,7 +825,7 @@ export default function CalendarWorkspace() {
             <span>✓ Asistencia registrada</span>
           </div>
         </section>
-        {(draft || selected || hours) && (
+        {drawerOpen && (
           <aside
             className="cal-drawer"
             aria-label="Detalle y operación de agenda"
@@ -698,7 +838,7 @@ export default function CalendarWorkspace() {
             </button>
             {draft && board && (
               <BookingForm
-                key={draft.confirmation ? `confirm-${draft.request}` : draft.request || draft.date}
+                key={draft.date}
                 board={board}
                 draft={draft}
                 zone={zone}
@@ -718,10 +858,243 @@ export default function CalendarWorkspace() {
             {hours && (
               <HoursForm key={hours.id} resource={hours} onSaved={saved} />
             )}
+            {blockDraft && (
+              <BlockForm
+                key={blockDraft.block?.id ?? blockDraft.starts}
+                draft={blockDraft}
+                resources={blockDraft.block ? displayResources : manageableResources}
+                zone={zone}
+                onSaved={async () => {
+                  setNotice(blockDraft.block ? "Bloqueo retirado." : "Horario bloqueado.");
+                  closeDrawer();
+                  await refresh();
+                }}
+              />
+            )}
           </aside>
         )}
       </div>
+      {(requestTarget || followupTarget) && (
+        <RequestBookingDialog
+          key={`${requestTarget}-${followupTarget}-${confirmRequest}`}
+          requestId={requestTarget}
+          followupId={followupTarget}
+          confirmOnly={confirmRequest}
+          ready={ready}
+          board={board}
+          boardError={error}
+          zone={zone}
+          onClose={closeDrawer}
+          onSaved={saved}
+        />
+      )}
+      {preview && (
+        <EventPreviewCard preview={preview} hold={holdPreview} release={releasePreview} />
+      )}
     </main>
+  );
+}
+function BlockForm({
+  draft, resources, zone, onSaved,
+}: {
+  draft: BlockDraft;
+  resources: Resource[];
+  zone: string;
+  onSaved: () => Promise<void>;
+}) {
+  const sites = new Map(resources.map((item) => [item.site, item.site_name]));
+  const [site, setSite] = useState(sites.size === 1 ? resources[0].site : 0);
+  const atSite = resources.filter((item) => item.site === site);
+  const actualZone = atSite[0]?.timezone || zone;
+  const [selected, setSelected] = useState(() => singleResource(atSite));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const retry = useRef<{ data: string; key: string }>(null);
+  const block = draft.block;
+  const blockResource = block && resources.find((item) => item.id === block.resource_id);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const fields = new FormData(event.currentTarget);
+    setError("");
+    setBusy(true);
+    try {
+      if (block) {
+        await api(`staff/calendar/blocks/${block.id}/`, "DELETE");
+      } else {
+        const data = {
+          resources: selected,
+          starts: iso(String(fields.get("starts")), actualZone),
+          ends: iso(String(fields.get("ends")), actualZone),
+          reason: fields.get("reason"),
+        };
+        const serialized = JSON.stringify(data);
+        if (retry.current?.data !== serialized) retry.current = { data: serialized, key: uid() };
+        await api("staff/calendar/blocks/", "POST", { ...data, client_key: retry.current.key });
+      }
+      await onSaved();
+    } catch (failure) {
+      setError(friendlyError(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const end = draft.ends ?? DateTime.fromISO(draft.starts).plus({ hours: 1 }).toISO()!;
+  const detailZone = blockResource?.timezone || zone;
+  function describe(date: string) {
+    return DateTime.fromISO(date, { zone: detailZone }).setLocale("es-MX").toLocaleString(DateTime.DATETIME_MED);
+  }
+  return (
+    <>
+      <h2>{block ? block.reason || "Horario bloqueado" : "Bloquear horario"}</h2>
+      {error && <p role="alert" className="cal-error">{error}</p>}
+      {block ? (
+        <>
+          <p>{blockResource?.name} · {blockResource?.site_name}</p>
+          <p>{describe(block.starts)} – {describe(block.ends)}</p>
+          {blockResource?.can_manage_hours && (
+            <form onSubmit={save}><button disabled={busy}>Retirar bloqueo</button></form>
+          )}
+        </>
+      ) : (
+        <form onSubmit={save}>
+          {sites.size === 1 ? <p>{atSite[0]?.site_name}</p> : (
+            <label>
+              Sede
+              <select required value={site || ""} onChange={(event) => {
+                const next = Number(event.target.value);
+                setSite(next);
+                setSelected(singleResource(resources.filter((item) => item.site === next)));
+              }}>
+                <option value="">Seleccionar</option>
+                {[...sites].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+          )}
+          {!!atSite.length && (
+            <fieldset>
+              <legend>Recursos que se bloquearán</legend>
+              {atSite.map((item) => (
+                <label className="cal-check" key={item.id}>
+                  <input type="checkbox" checked={selected.includes(item.id)}
+                    onChange={(event) => setSelected(event.target.checked
+                      ? [...selected, item.id] : selected.filter((id) => id !== item.id))} />
+                  {item.name}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          <label>Inicio<input name="starts" type="datetime-local" defaultValue={local(draft.starts, actualZone)} required /></label>
+          <label>Fin<input name="ends" type="datetime-local" defaultValue={local(end, actualZone)} required /></label>
+          <small>Hora de la sede · {actualZone}</small>
+          <label>Actividad o motivo<input name="reason" maxLength={500} placeholder="Ej. reunión de equipo" required /></label>
+          <button disabled={busy || !selected.length}>Guardar bloqueo</button>
+        </form>
+      )}
+    </>
+  );
+}
+function RequestBookingDialog({
+  requestId, followupId, confirmOnly, ready, board, boardError, zone, onClose, onSaved,
+}: {
+  requestId: string | null;
+  followupId: string | null;
+  confirmOnly: boolean;
+  ready: boolean;
+  board?: Board;
+  boardError: string;
+  zone: string;
+  onClose: () => void;
+  onSaved: (confirmedBooking?: Entry) => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [draft, setDraft] = useState<BookingDraft>();
+  const [error, setError] = useState("");
+  const [discarding, setDiscarding] = useState(false);
+  useEffect(() => {
+    const modal = dialog.current!;
+    const overflow = document.body.style.overflow;
+    modal.showModal();
+    document.body.style.overflow = "hidden";
+    return () => {
+      modal.close();
+      document.body.style.overflow = overflow;
+    };
+  }, []);
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    async function loadDraft(): Promise<BookingDraft> {
+      if (followupId) {
+        const followup = await api<Followup>(`staff/calendar/followups/${encodeURIComponent(followupId)}/`);
+        return { date: local(followup.starts, followup.timezone), service: followup.service, followup };
+      }
+      const { results: [row] } = await api<{ results: Appointment[] }>(
+        `staff/appointments/?${new URLSearchParams({ request: requestId || "" })}`,
+      );
+      if (!row?.can_operate || !row.service_id || !["pending", "information"].includes(row.status)) {
+        throw Error("Esta solicitud ya no está disponible para agendar.");
+      }
+      return { date: "", request: row.id, service: row.service_id, requestDetails: { row } };
+    }
+    loadDraft().then((result) => {
+      if (active) setDraft(result);
+    }).catch(() => {
+      if (active) setError("No se pudo abrir el pendiente. Consulta su estado o vuelve a la agenda.");
+    });
+    return () => { active = false; };
+  }, [ready, requestId, followupId]);
+
+  async function discard() {
+    if (!followupId || discarding || !window.confirm("¿Retirar esta sugerencia de Por agendar?")) return;
+    setDiscarding(true);
+    try {
+      await api(`staff/calendar/followups/${encodeURIComponent(followupId)}/`, "POST", { client_key: uid() });
+      await onSaved();
+    } catch (failure) {
+      setError(friendlyError(failure));
+    } finally {
+      setDiscarding(false);
+    }
+  }
+
+  function close() {
+    dialog.current?.close();
+    onClose();
+  }
+  const failure = error || (!board ? boardError : "");
+  return (
+    <dialog
+      ref={dialog}
+      className="cal-request-dialog"
+      aria-labelledby="cal-request-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+    >
+      <header>
+        <h2 id="cal-request-title">{followupId ? "Siguiente cita" : confirmOnly ? "Agendar y confirmar cita" : "Agendar solicitud"}</h2>
+        <button type="button" onClick={close}>Cerrar</button>
+      </header>
+      {failure ? (
+        <>
+          <p role="alert" className="cal-error">{failure}</p>
+          {requestId && <Link href={`/solicitudes-servicio?request=${encodeURIComponent(requestId)}`}>
+            Volver a la solicitud
+          </Link>}
+        </>
+      ) : draft && board ? (
+        <>
+          <BookingForm board={board} draft={draft} zone={zone} onSaved={onSaved} />
+          {followupId && <details><summary>Gestionar pendiente</summary>
+            <button type="button" onClick={discard} disabled={discarding}>Retirar sugerencia</button>
+          </details>}
+        </>
+      ) : <p role="status">Abriendo solicitud…</p>}
+    </dialog>
   );
 }
 function BookingForm({
@@ -743,20 +1116,26 @@ function BookingForm({
   const resourceList = board.resources.filter(
     (r) => r.services.includes(Number(service)) && r.active,
   );
-  const preferredSite = draft.confirmation?.preferredSite;
+  const requested = draft.requestDetails?.row;
+  const followup = draft.followup;
+  const fixedPerson = !!(requested || followup);
+  const preferredSite = followup?.site ?? requested?.preferred_site ??
+    (new Set(resourceList.map((r) => r.site)).size === 1 ? resourceList[0].site : undefined);
   const [site, setSite] = useState(() =>
     resourceList.some((r) => r.site === preferredSite) ? String(preferredSite) : "",
   );
   const siteResources = resourceList.filter((r) => r.site === Number(site));
   const actualZone = siteResources[0]?.timezone || zone;
   const [initialStart] = useState(() =>
-    draft.confirmation ? nextBookingHour(actualZone) : draft.date,
+    requested ? requestStart(actualZone, requested.preferred_day, requested.preferred_time) :
+      draft.date || nextBookingHour(actualZone),
   );
   const [resources, setResources] = useState(() =>
-    draft.confirmation ? singleResource(siteResources) : [],
+    followup?.resources.length ? followup.resources : singleResource(siteResources),
   );
-  const [confirmed, setConfirmed] = useState(false),
-    [repeat, setRepeat] = useState(false),
+  const [roomAgreement, setRoomAgreement] = useState(!!followup?.accepted);
+  const [alternatives, setAlternatives] = useState<{ starts: string; ends: string }[]>([]);
+  const [repeat, setRepeat] = useState(false),
     [days, setDays] = useState<number[]>([]),
     [error, setError] = useState(""),
     [preview, setPreview] = useState(false),
@@ -765,16 +1144,20 @@ function BookingForm({
     [excluded, setExcluded] = useState<string[]>([]);
   const [key, setKey] = useState(uid);
   const formRef = useRef<HTMLFormElement>(null);
+  const [bookingError, setBookingError] = useState("");
+  const bookingErrorRef = useRef<HTMLParagraphElement>(null);
   const startInput = useRef<HTMLInputElement>(null);
   const startEdited = useRef(false);
   const [suggestions, setSuggestions] = useState<SuggestedSlot[]>([]);
   const [sameDay, setSameDay] = useState(false);
   const current = board.services.find((s) => s.id === Number(service));
-  const recordAcceptance = draft.confirmation ? preview : confirmed;
-  const coordination = person && current?.clinical_coordination_sites?.includes(Number(site));
+  const personId = followup?.person ?? person?.id;
+  const subject = draft.request ? { request: draft.request } :
+    followup ? { followup: followup.id } : { person: personId };
+  const coordination = personId && current?.clinical_coordination_sites?.includes(Number(site));
   useEffect(() => {
     let live = true;
-    if (current && !draft.request)
+    if (current && !fixedPerson)
       api<{ results: Person[] }>(
         "staff/calendar/people/?" +
           new URLSearchParams({ school: String(current.school), q: search }),
@@ -788,7 +1171,10 @@ function BookingForm({
     return () => {
       live = false;
     };
-  }, [current?.school, search, draft.request]);
+  }, [current?.school, search, fixedPerson]);
+  useEffect(() => {
+    if (bookingError) bookingErrorRef.current?.focus();
+  }, [bookingError]);
   useEffect(() => {setSameDay(false); setSuggestions([]);}, [person?.id, service, site]);
   async function createPerson(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -858,26 +1244,35 @@ function BookingForm({
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || !current?.can_operate || (draft.confirmation && preview && !confirmed)) return;
+    if (busy || !current?.can_operate) return;
+    const submitter = (e.nativeEvent as SubmitEvent).submitter;
+    const intent = submitter instanceof HTMLButtonElement ? submitter.value : "";
+    if (!["review", "confirm", "proposal"].includes(intent)) return;
     setBusy(true);
     setError("");
+    setBookingError("");
     try {
       const f = new FormData(e.currentTarget);
       const slots = buildSlots(f);
       if (!slots.length) throw Error("No hay fechas seleccionadas.");
+      const confirm = intent === "confirm";
+      const origin = roomAgreement && confirm ? "in_person" : String(f.get("channel") || "");
+      if (confirm && !["phone", "in_person"].includes(origin)) {
+        throw Error("Elija cómo aceptó la persona, en sala o por teléfono.");
+      }
+      const acceptance = !confirm ? {} : roomAgreement ? { use_room_acceptance: true } :
+        f.has("representative") ? { representative_acceptance: representativeDetails(f) } : { patient_accepted: true };
       const payload = {
         service: Number(service),
-        ...(draft.request
-          ? { request: draft.request }
-          : { person: person?.id }),
+        ...subject,
         site: Number(site),
         resources,
         slots,
-        origin: f.get("channel") || "phone",
-        ...(recordAcceptance ? { acceptance: contact(f, actualZone) } : {}),
+        origin: origin || (fixedPerson ? "account" : "phone"),
+        ...acceptance,
         instructions: f.get("instructions"),
         client_key: key,
-        preview: !preview,
+        preview: intent === "review",
         ...(coordination && sameDay ? { same_day_requested: true } : {}),
         ...(coordination && appointmentOrder(f) ? { clinical_order: appointmentOrder(f) } : {}),
       };
@@ -885,7 +1280,7 @@ function BookingForm({
         conflicts?: { index: number; reason: string[] }[];
         results: Entry[];
       }>("staff/calendar/bookings/", "POST", payload);
-      if (!preview) {
+      if (intent === "review") {
         setReview(slots.map(({ starts }, index) => ({
           starts,
           conflict: r.conflicts?.find((c) => c.index === index)?.reason.join(" "),
@@ -897,24 +1292,41 @@ function BookingForm({
             "Hay fechas incompatibles. Corrígelas o exclúyelas expresamente y vuelve a revisar.",
           );
       } else {
-        const booking = draft.confirmation && r.results[0];
+        const booking = confirm && r.results[0];
         await onSaved(booking ? { ...booking, request: draft.request } : undefined);
       }
     } catch (e) {
-      setError(friendlyError(e));
+      let conflicts: { reason: string[] }[] | undefined;
+      try {
+        conflicts = JSON.parse((e as Error).message).conflicts;
+      } catch {}
+      setBookingError(conflicts?.flatMap((item) => item.reason).join(" ") || friendlyError(e));
     } finally {
       setBusy(false);
     }
   }
   return (
     <>
-      <h2>{draft.confirmation ? "Agendar y confirmar cita" : draft.request ? "Agendar solicitud" : "Nueva cita"}</h2>
-      {draft.confirmation ? (
-        <>
-          <p><strong>{draft.confirmation.name}</strong></p>
+      {requested ? (
+        <section className="cal-request-summary" aria-label="Datos solicitados">
+          <p><strong>{requested.patient_name}</strong></p>
+          <dl>
+            <dt>Sede solicitada</dt><dd>{requested.preferred_site_name}</dd>
+            {requested.preferred_day && <>
+              <dt>Fecha solicitada</dt>
+              <dd>{DateTime.fromISO(requested.preferred_day).toFormat("dd/MM/yyyy")}{requested.preferred_time && ` · ${requested.preferred_time.slice(0, 5)}`}</dd>
+            </>}
+            {requested.availability && <><dt>Disponibilidad indicada</dt><dd>{requested.availability}</dd></>}
+            {requested.reason && <><dt>Motivo general</dt><dd>{requested.reason}</dd></>}
+          </dl>
           <Link href={`/solicitudes-servicio?request=${draft.request}`}>Volver a la solicitud</Link>
-        </>
-      ) : <p>1. Persona · 2. Horario · 3. Aceptación</p>}
+        </section>
+      ) : followup ? (
+        <section className="cal-request-summary" aria-label="Sugerencia de sala">
+          <strong>{followup.name}</strong><p>{followup.service_name} · {followup.site_name}</p>
+          {followup.accepted && <p>{roomAgreement ? "La persona aceptó este horario en sala." : "El horario cambió. Confirma sólo después de acordar el nuevo horario."}</p>}
+        </section>
+      ) : <h2>Nueva cita</h2>}
       {error && (
         <p role="alert" className="cal-error">
           {error}
@@ -924,12 +1336,15 @@ function BookingForm({
         Servicio
         <select
           value={service}
-          disabled={!!draft.request}
+          disabled={fixedPerson}
           onChange={(e) => {
-            setService(e.target.value);
+            const nextService = e.target.value;
+            const eligible = board.resources.filter((r) => r.active && r.services.includes(Number(nextService)));
+            const onlySite = new Set(eligible.map((r) => r.site)).size === 1;
+            setService(nextService);
             setPerson(undefined);
-            setSite("");
-            setResources([]);
+            setSite(onlySite ? String(eligible[0].site) : "");
+            setResources(onlySite ? singleResource(eligible) : []);
             setPreview(false);
           }}
         >
@@ -944,10 +1359,10 @@ function BookingForm({
         </select>
       </label>
       {current?.issue && <p className="cal-error">{current.issue}</p>}
-      {draft.confirmation && !current?.can_operate && (
+      {fixedPerson && !current?.can_operate && (
         <p className="cal-error" role="alert">El servicio requiere un permiso de agenda vigente.</p>
       )}
-      {!draft.request && (
+      {!fixedPerson && (
         <>
           <label>
             Buscar persona
@@ -1020,24 +1435,31 @@ function BookingForm({
       <form
         ref={formRef}
         onSubmit={submit}
-        onChange={() => {
-          setPreview(false);
-          if (draft.confirmation) setConfirmed(false);
+        onChange={(event) => {
+          const field = event.target;
+          if (!["channel", "representative", "contact_person", "relationship", "authorization"].includes(field.name)) {
+            setPreview(false);
+          }
+          if (["starts", "duration", "site"].includes(field.name)) {
+            setRoomAgreement(false);
+            setAlternatives([]);
+          }
           setKey(uid());
         }}
       >
         <label>
           Sede
           <select
+            name="site"
             value={site}
             required
             onChange={(e) => {
               const nextSite = e.target.value;
               const nextResources = resourceList.filter((r) => r.site === Number(nextSite));
               setSite(nextSite);
-              setResources(draft.confirmation ? singleResource(nextResources) : []);
-              if (draft.confirmation && !startEdited.current && startInput.current) {
-                startInput.current.value = nextBookingHour(nextResources[0]?.timezone || zone);
+              setResources(singleResource(nextResources));
+              if (requested && !startEdited.current && startInput.current) {
+                startInput.current.value = requestStart(nextResources[0]?.timezone || zone, requested.preferred_day, requested.preferred_time);
               }
             }}
           >
@@ -1091,20 +1513,20 @@ function BookingForm({
             type="number"
             min={1}
             max={480}
-            defaultValue={draft.confirmation ? 60 : undefined}
+            defaultValue={followup?.duration ?? 60}
             required
           />
         </label>
         <p>Hora de la sede: {actualZone}</p>
         <button
           type="button"
-          disabled={!person || !resources.length}
+          disabled={(!fixedPerson && !person) || !resources.length}
           onClick={async () => {
             try {
               const f = new FormData(formRef.current!);
-              if (coordination && person) {
+              if (coordination && personId) {
                 const start = String(f.get("starts") || draft.date).slice(0, 10);
-                const result = await suggest(person.id, Number(service), Number(site), resources, start, Number(f.get("duration")), sameDay, undefined, appointmentOrder(f));
+                const result = await suggest(personId, Number(service), Number(site), resources, start, Number(f.get("duration")), sameDay, undefined, appointmentOrder(f));
                 setSuggestions(result.results);
                 setReview([]);
                 setError(result.results.length ? "" : "Sin opciones coordinadas en los próximos 28 días.");
@@ -1114,18 +1536,14 @@ function BookingForm({
                 results: { starts: string; ends: string }[];
               }>("staff/calendar/availability/", "POST", {
                 service: Number(service),
-                person: person?.id,
+                ...subject,
                 site: Number(site),
                 resources,
                 starts: iso(String(f.get("starts")), actualZone),
                 duration: Number(f.get("duration")),
               });
-              setReview(r.results);
-              setError(
-                r.results.length
-                  ? "Horarios disponibles sugeridos: elige uno ajustando Inicio."
-                  : "No hay horarios disponibles en los próximos siete días.",
-              );
+              setAlternatives(r.results);
+              setError(r.results.length ? "" : "No hay horarios disponibles en los próximos siete días.");
             } catch (e) {
               setError(String(e));
             }
@@ -1133,7 +1551,22 @@ function BookingForm({
         >
           Buscar horarios disponibles
         </button>
-        {coordination && person && <>
+        {!!alternatives.length && (
+          <ul aria-label="Horarios disponibles">
+            {alternatives.map((slot) => <li key={slot.starts}>
+              <button type="button" onClick={() => {
+                if (startInput.current) startInput.current.value = local(slot.starts, actualZone);
+                startEdited.current = true;
+                setRoomAgreement(false);
+                setPreview(false);
+                setBookingError("");
+                setKey(uid());
+                setAlternatives([]);
+              }}>{DateTime.fromISO(slot.starts).setZone(actualZone).toFormat("dd/MM HH:mm")}</button>
+            </li>)}
+          </ul>
+        )}
+        {coordination && personId && <>
           <label className="cal-check"><input type="checkbox" checked={sameDay} onChange={(e) => {
             setSameDay(e.target.checked); setSuggestions([]); setKey(uid());
           }} />El paciente solicitó opciones el mismo día</label>
@@ -1141,23 +1574,26 @@ function BookingForm({
             <button type="button" onClick={() => {
               const control = formRef.current?.elements.namedItem("starts");
               if (control instanceof HTMLInputElement) control.value = local(slot.starts, actualZone);
+              startEdited.current = true; setRoomAgreement(false); setPreview(false); setBookingError("");
               setKey(uid()); setSuggestions([]);
             }}>{DateTime.fromISO(slot.starts).setZone(actualZone).toFormat("dd/MM HH:mm")}{slot.shared_day ? " · mismo día" : " · día distinto"}</button>
           </li>)}</ul>}
-          <AppointmentOrderFields path={coordinationPath(person.id, Number(service), Number(site))} />
+          <AppointmentOrderFields path={coordinationPath(personId, Number(service), Number(site))} />
           <details>
             <summary>Consultar otros servicios de Salud</summary>
-            <OtherServices path={coordinationPath(person.id, Number(service), Number(site))} zone={actualZone} />
+            <OtherServices path={coordinationPath(personId, Number(service), Number(site))} zone={actualZone} />
           </details>
         </>}
-        <label className="cal-check">
+        <details>
+          <summary>Más opciones</summary>
+        {!followup && <label className="cal-check">
           <input
             type="checkbox"
             checked={repeat}
             onChange={(e) => setRepeat(e.target.checked)}
           />
           Agendar varias sesiones
-        </label>
+        </label>}
         {repeat && (
           <fieldset>
             <legend>Serie semanal</legend>
@@ -1210,6 +1646,7 @@ function BookingForm({
           Instrucciones para la persona
           <textarea name="instructions" maxLength={2000} />
         </label>
+        </details>
         {!!review.length && (
           <div>
             <h3>Fechas para revisar</h3>
@@ -1235,51 +1672,28 @@ function BookingForm({
             ))}
           </div>
         )}
-        {(!draft.confirmation || preview) && (
-          <div onChange={draft.confirmation ? (e) => {
-            e.stopPropagation();
-            setKey(uid());
-          } : undefined}>
-            <label className="cal-check">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                required={!!draft.confirmation}
-                onChange={(e) => setConfirmed(e.target.checked)}
-              />
-              La persona aceptó estos horarios; confirmar al guardar
-            </label>
-            {recordAcceptance ? (
-              <ContactFields zone={actualZone} chooseChannel={!!draft.confirmation} />
-            ) : (
-              <label>
-                Origen de la gestión
-                <select name="channel">
-                  <option value="phone">Teléfono</option>
-                  <option value="in_person">Presencial</option>
-                  <option value="account">Solicitud desde la cuenta</option>
-                </select>
-              </label>
-            )}
-          </div>
+        {!roomAgreement && <AcceptanceFields />}
+        {bookingError && (
+          <p ref={bookingErrorRef} role="alert" tabIndex={-1} className="cal-error">
+            {bookingError}
+          </p>
         )}
-        <button
-          disabled={
-            busy ||
-            (!draft.request && !person) ||
-            !resources.length ||
-            !current?.can_operate ||
-            !!current?.issue
-          }
-        >
-          {busy
-            ? "Guardando…"
-            : preview
-              ? recordAcceptance
-                ? "Confirmar las fechas revisadas"
-                : "Guardar propuestas revisadas"
-              : "Revisar disponibilidad y fechas"}
-        </button>
+        <div className="cal-booking-actions">
+          {repeat && !preview ? (
+            <button name="intent" value="review" disabled={busy || (!fixedPerson && !person) || !resources.length || !current?.can_operate || !!current.issue}>
+              Revisar fechas de la serie
+            </button>
+          ) : (
+            <>
+              <button name="intent" value="confirm" disabled={busy || (!fixedPerson && !person) || !resources.length || !current?.can_operate || !!current.issue}>
+                {busy ? "Guardando…" : "Confirmar cita"}
+              </button>
+              <button name="intent" value="proposal" disabled={busy || (!fixedPerson && !person) || !resources.length || !current?.can_operate || !!current.issue}>
+                Enviar propuesta
+              </button>
+            </>
+          )}
+        </div>
       </form>
     </>
   );
@@ -1297,7 +1711,7 @@ function SessionDetail({
   zone: string;
   onSaved: () => Promise<void>;
 }) {
-  const [action, setAction] = useState(move ? "reschedule" : "incident"),
+  const [action, setAction] = useState(move ? "reschedule" : ""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [key, setKey] = useState(uid),
@@ -1317,6 +1731,8 @@ function SessionDetail({
     [link, setLink] = useState(false);
   const [clinical, setClinical] = useState<{ can_open: boolean; episode: string | null; can_link: boolean }>();
   const [sameDay, setSameDay] = useState(false);
+  const [reason, setReason] = useState("");
+  const [changeAgreed, setChangeAgreed] = useState(false);
   const [suggestions, setSuggestions] = useState<SuggestedSlot[]>([]);
   const rescheduleForm = useRef<HTMLFormElement>(null);
   const coordinated = !entry.legacy && !!entry.person && board.services.find((item) => item.id === entry.service)?.clinical_coordination_sites?.includes(Number(site));
@@ -1326,6 +1742,17 @@ function SessionDetail({
     zone;
   const now = DateTime.now(),
     future = DateTime.fromISO(entry.starts) > now;
+  const needsContact = ["accept", "cancel"].includes(action) || (action === "reschedule" && changeAgreed);
+  const needsReason = ["cancel", "reschedule"].includes(action);
+  const correction = ["attended", "absent"].includes(action) && ["attended", "absent"].includes(entry.status);
+  const availableActions = [
+    { value: "accept", label: "Confirmar propuesta", enabled: entry.status === "held" && future },
+    { value: "reschedule", label: "Cambiar horario", enabled: (entry.status === "confirmed" && future) || ["expired", "review"].includes(entry.status) },
+    { value: "cancel", label: "Cancelar cita", enabled: ["expired", "review"].includes(entry.status) || (["confirmed", "held"].includes(entry.status) && future) },
+    { value: "attended", label: "Registrar asistencia", enabled: ["confirmed", "attended", "absent"].includes(entry.status) && !future },
+    { value: "absent", label: "Registrar inasistencia", enabled: ["confirmed", "attended", "absent"].includes(entry.status) && DateTime.fromISO(entry.ends) <= now },
+    { value: "incident", label: "Registrar incidencia", enabled: true },
+  ];
   useEffect(() => {
     if (!entry.legacy)
       api<typeof detail>("staff/calendar/sessions/" + entry.id + "/")
@@ -1347,19 +1774,25 @@ function SessionDetail({
     setError("");
     try {
       const f = new FormData(e.currentTarget);
+      const channel = String(f.get("channel") || "");
+      if (needsContact && !["phone", "in_person"].includes(channel)) {
+        throw Error("Indique si la gestión fue presencial o por teléfono.");
+      }
+      const start = action === "reschedule" ? iso(String(f.get("starts")), actualZone) : "";
       const payload = {
         action,
         revision: entry.revision,
         client_key: key,
-        reason: f.get("reason"),
-        channel: f.get("channel") || "in_person",
-        ...(["accept", "cancel", "reschedule"].includes(action)
-          ? { acceptance: contact(f, actualZone) }
+        reason: String(f.get("reason") || "").trim() || reason ||
+          (action === "accept" ? "Aceptación registrada en agenda." : "Resultado registrado en agenda."),
+        channel: channel || (action === "reschedule" ? "account" : "in_person"),
+        ...(needsContact
+          ? f.has("representative") ? { representative_contact: representativeDetails(f) } : { direct_contact: true }
           : {}),
         ...(action === "reschedule"
           ? {
-              starts: iso(String(f.get("starts")), actualZone),
-              ends: iso(String(f.get("ends")), actualZone),
+              starts: start,
+              ends: DateTime.fromISO(start).plus({ minutes: Number(f.get("duration")) }).toISO(),
               site: Number(site),
               resources,
               confirm_change: f.has("confirm_change"),
@@ -1383,13 +1816,7 @@ function SessionDetail({
             }
           : {}),
       };
-      if (
-        !window.confirm(
-          action === "cancel"
-            ? "¿Cancelar las citas seleccionadas? Se conservará su historial."
-            : "¿Guardar esta gestión con los datos indicados?",
-        )
-      )
+      if (action === "cancel" && !window.confirm("¿Cancelar las citas seleccionadas?"))
         return;
       await api(
         "staff/calendar/" +
@@ -1402,7 +1829,7 @@ function SessionDetail({
       );
       await onSaved();
     } catch (e) {
-      setError(String(e));
+      setError(friendlyError(e));
     } finally {
       setBusy(false);
     }
@@ -1463,37 +1890,19 @@ function SessionDetail({
           {error}
         </p>
       )}
-      {entry.can_operate ? (
+      {entry.can_operate && (
+        <div className="cal-booking-actions" aria-label="Acciones de la cita">
+          {availableActions.filter((item) => item.enabled).map((item) => (
+            <button type="button" key={item.value} aria-pressed={action === item.value} disabled={busy}
+              onClick={() => { setAction(item.value); setReason(""); setChangeAgreed(false); setError(""); setKey(uid()); }}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {entry.can_operate && action && (
         <form ref={rescheduleForm} onSubmit={submit} onChange={() => setKey(uid())}>
-          <label>
-            Gestión
-            <select value={action} onChange={(e) => setAction(e.target.value)}>
-              <option value="incident">Registrar incidencia o aviso</option>
-              {entry.status === "held" && future && (
-                <option value="accept">Registrar aceptación y confirmar</option>
-              )}
-              {(["expired", "review"].includes(entry.status) ||
-                (["confirmed", "held"].includes(entry.status) && future)) && (
-                <option value="cancel">Cancelar cita</option>
-              )}
-              {["confirmed", "expired", "review"].includes(entry.status) && (
-                <option value="reschedule">Cambiar horario</option>
-              )}
-              {["confirmed", "attended", "absent"].includes(entry.status) &&
-                !future && (
-                  <option value="attended">
-                    Registrar o corregir asistencia
-                  </option>
-                )}
-              {["confirmed", "attended", "absent"].includes(entry.status) &&
-                DateTime.fromISO(entry.ends) <= now && (
-                  <option value="absent">
-                    Registrar o corregir inasistencia
-                  </option>
-                )}
-            </select>
-          </label>
-          {!future && (
+          {!future && action === "incident" && (
             <p>
               Los avisos tardíos se conservan como incidencia, sin cambiar la
               fecha de cancelación.
@@ -1525,8 +1934,7 @@ function SessionDetail({
                     if (!form || !entry.person) return;
                     const values = new FormData(form);
                     const start = DateTime.fromISO(String(values.get("starts") || local(entry.starts, actualZone)), { zone: actualZone });
-                    const end = DateTime.fromISO(String(values.get("ends") || local(entry.ends, actualZone)), { zone: actualZone });
-                    const duration = Math.round(end.diff(start, "minutes").minutes);
+                    const duration = Number(values.get("duration"));
                     const result = await suggest(entry.person.id, entry.service, Number(site), resources,
                       start.toISODate() || "", duration, sameDay, entry.status === "confirmed" ? entry.id : undefined, appointmentOrder(values));
                     setSuggestions(result.results);
@@ -1536,9 +1944,8 @@ function SessionDetail({
                 {!!suggestions.length && <ul>{suggestions.map((slot) => <li key={slot.starts}>
                   <button type="button" onClick={() => {
                     const form = rescheduleForm.current;
-                    const start = form?.elements.namedItem("starts"), end = form?.elements.namedItem("ends");
+                    const start = form?.elements.namedItem("starts");
                     if (start instanceof HTMLInputElement) start.value = local(slot.starts, actualZone);
-                    if (end instanceof HTMLInputElement) end.value = local(slot.ends, actualZone);
                     setKey(uid()); setSuggestions([]);
                   }}>{DateTime.fromISO(slot.starts).setZone(actualZone).toFormat("dd/MM HH:mm")}{slot.shared_day ? " · mismo día" : " · día distinto"}</button>
                 </li>)}</ul>}
@@ -1549,7 +1956,7 @@ function SessionDetail({
                   value={site}
                   onChange={(e) => {
                     setSite(e.target.value);
-                    setResources([]);
+                    setResources(singleResource(board.resources.filter((r) => r.site === Number(e.target.value) && r.services.includes(entry.service) && r.active)));
                   }}
                 >
                   {Array.from(
@@ -1575,12 +1982,14 @@ function SessionDetail({
                 />
               </label>
               <label>
-                Nuevo fin
+                Duración del nuevo horario (minutos)
                 <input
-                  type="datetime-local"
-                  name="ends"
+                  type="number"
+                  name="duration"
+                  min={1}
+                  max={480}
                   required
-                  defaultValue={local(move?.ends || entry.ends, actualZone)}
+                  defaultValue={Math.round(DateTime.fromISO(move?.ends || entry.ends).diff(DateTime.fromISO(move?.starts || entry.starts), "minutes").minutes)}
                 />
               </label>
               {board.resources
@@ -1606,15 +2015,14 @@ function SessionDetail({
                   </label>
                 ))}
               <label className="cal-check">
-                <input name="confirm_change" type="checkbox" />
+                <input name="confirm_change" type="checkbox" checked={changeAgreed}
+                  onChange={(event) => setChangeAgreed(event.target.checked)} />
                 La persona aceptó el nuevo horario; sustituir la cita al guardar
               </label>
               <p>Si no ha aceptado, se guardará una alternativa temporal.</p>
             </fieldset>
           )}
-          {["accept", "cancel", "reschedule"].includes(action) ? (
-            <ContactFields zone={actualZone} />
-          ) : (
+          {needsContact ? <AcceptanceFields key={action} /> : action === "incident" && (
             <label>
               Canal del aviso
               <select name="channel">
@@ -1623,10 +2031,20 @@ function SessionDetail({
               </select>
             </label>
           )}
-          <label>
-            Motivo y observaciones
-            <textarea name="reason" required maxLength={2000} />
-          </label>
+          {needsReason && (
+            <label>
+              Motivo
+              <select required value={reason} onChange={(event) => setReason(event.target.value)}>
+                <option value="">Seleccionar motivo</option>
+                <option value="Solicitud de la persona">Solicitud de la persona</option>
+                <option value="Disponibilidad del servicio">Disponibilidad del servicio</option>
+                <option value="Otro motivo">Otro motivo</option>
+              </select>
+            </label>
+          )}
+          {(reason === "Otro motivo" || correction || action === "incident") && (
+            <label>Motivo y observaciones<textarea name="reason" required maxLength={2000} /></label>
+          )}
           {all && detail && (
             <ul>
               {detail.series_sessions
@@ -1651,7 +2069,8 @@ function SessionDetail({
           )}
           <button disabled={busy}>Guardar gestión</button>
         </form>
-      ) : (
+      )}
+      {!entry.can_operate && (
         <p>
           Acceso de consulta. Se requiere nombramiento vigente de atención y
           agenda para operar.

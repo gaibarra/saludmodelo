@@ -45,6 +45,9 @@ def capabilities(user):
     add('direction','Panel de Dirección','/personal',director,True)
     agenda_services=list(agenda.service_rows(user)) if settings.PATIENT_PORTAL_ENABLED else []
     add('agenda','Atención y agenda','/calendario',bool(agenda_services) or managed_services(user).exists(),any(agenda.can_operate(user,s) for s in agenda_services))
+    if settings.PATIENT_PORTAL_ENABLED:
+        from .calendar_followups import active_room_grants
+        add('room_followup','Citas desde sala','/agenda-sala',active_room_grants(user).exists(),True)
     add('agenda_config','Configurar agenda',f'/agenda?school={schools.first()}',schools.exists(),True)
     if settings.CLINICAL_ENABLED:
         from .clinical_access import grants, patient_assignments
@@ -121,8 +124,12 @@ def work_items(user):
             add(f'appointment:{row.pk}','appointment',title,row.service,href,created,due,group,'Revisar solicitud',agenda.readiness(row.service))
     if settings.PATIENT_PORTAL_ENABLED:
         from .calendar_api import expiration
+        from .calendar_followups import desk_followups
         from .models import CalendarSession
         expiration()
+        for followup in desk_followups(user).select_related('source__service__school','source__service__site'):
+            add(f'followup:{followup.pk}','appointment','Próxima cita sugerida en sala',followup.source.service,
+                f'/calendario?seguimiento={followup.public_id}',followup.submitted_at,followup.starts,action='Revisar siguiente cita')
         for s in CalendarSession.objects.filter(service__in=services,status__in=['held','confirmed','expired','review']).select_related('service__school','service__site','site'):
             day=timezone.localdate(now,ZoneInfo(s.site.timezone))
             if s.status=='held':title='En espera de aceptación';group='waiting';due=s.expires_at

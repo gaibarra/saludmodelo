@@ -283,4 +283,28 @@ Actualización operativa 20/11/2026: Fisioterapia tiene registrados en su recurs
 
 ### 0.48.3 — Valores iniciales de la cita asistida
 
-- Implementados y verificados la próxima hora en punto local, los 60 minutos de duración y la selección del único recurso activo de la sede. Paquete frontend preparado. Quedan pendientes la autorización de publicación y la evaluación institucional. [Redeploy 0.48.3](../deploy/demo/REDEPLOY_0_48_3.md)
+- Publicada con autorización el 29/11/2026. Se verificaron por HTTPS los valores iniciales publicados y con datos sintéticos el comportamiento del formulario. Queda pendiente la evaluación con personal institucional. [Redeploy 0.48.3](../deploy/demo/REDEPLOY_0_48_3.md)
+
+### 0.48.4 — Hora del contacto y lectura del panel
+
+- Publicada con autorización el 29/11/2026. Se verificaron por HTTPS las correcciones y con datos sintéticos la recuperación de errores de confirmación. [Redeploy 0.48.4](../deploy/demo/REDEPLOY_0_48_4.md)
+
+### 0.48.5 — Modal y preferencias de la solicitud
+
+- Publicada con autorización el 29/11/2026. Se verificaron por HTTPS los accesos al modal y sus archivos. Se probaron con datos sintéticos la carga de preferencias y la revisión de disponibilidad. [Redeploy 0.48.5](../deploy/demo/REDEPLOY_0_48_5.md)
+
+### 0.49.0 — Concertación breve y siguiente sesión
+
+- Publicada con autorización el 29/11/2026 con migración 0062. Se verificaron por HTTPS el portal, la agenda y la ruta de sala. Quedan pendientes los nombramientos de sala y la evaluación institucional en Fisioterapia de Campus Mérida. [Redeploy 0.49.0](../deploy/demo/REDEPLOY_0_49_0.md)
+
+### 0.49.1 — Aceptación telefónica
+
+- Publicada con autorización el 29/11/2026. Se verificó por HTTPS el formulario simplificado y con datos sintéticos el recorrido de confirmación. Queda pendiente la evaluación con personal institucional. [Redeploy 0.49.1](../deploy/demo/REDEPLOY_0_49_1.md)
+
+### 0.49.2 — Horarios de atención y bloqueos
+
+- Publicada con autorización el 29/11/2026. Verificada por HTTPS la entrega del calendario y la protección de la API de bloqueos. El recorrido de bloqueo y retiro se comprobó con datos sintéticos. Queda pendiente la evaluación institucional. [Redeploy 0.49.2](../deploy/demo/REDEPLOY_0_49_2.md)
+
+### 0.49.3 — Lectura de citas en el calendario
+
+- Publicada con autorización el 29/11/2026. Se comprobó por HTTPS la entrega de la interfaz y, con una cita sintética en el navegador, el contraste y la ampliación con ratón y teclado. Queda pendiente la evaluación institucional. [Redeploy 0.49.3](../deploy/demo/REDEPLOY_0_49_3.md)

@@ -1,6 +1,101 @@
 import { test, expect } from "@playwright/test";
 import { DateTime } from "luxon";
 
+test("calendario operativo: horarios de atención, día completo y bloqueos", async ({ page }) => {
+  test.skip(process.env.E2E_CALENDAR_BLOCKS !== "1", "Requiere horarios de atención sintéticos");
+  await page.goto("/personal");
+  await page.getByLabel("Usuario", { exact: true }).fill("e2e_agenda_direction");
+  await page.getByLabel("Contraseña", { exact: true }).fill(process.env.E2E_PASSWORD!);
+  await page.getByRole("button", { name: "Ingresar", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Cambiar contraseña", exact: true })).toBeVisible();
+  await page.goto("/calendario");
+
+  const lanes = (time: string) => page.locator(`.fc-timegrid-slot-lane[data-time="${time}:00"]`);
+  await expect(lanes("08:00")).toBeVisible();
+  await expect(lanes("00:00")).toHaveCount(0);
+  await expect(lanes("12:00")).not.toBeVisible();
+  await expect(lanes("16:00")).toBeVisible();
+  const morningEnd = (await lanes("11:45").boundingBox())!;
+  const eveningStart = (await lanes("16:00").boundingBox())!;
+  expect(eveningStart.y - morningEnd.y - morningEnd.height).toBeLessThan(2);
+  await page.getByRole("button", { name: "Ver día completo" }).click();
+  await expect(lanes("00:00")).toBeVisible();
+  await expect(lanes("12:00")).toBeVisible();
+  await expect(lanes("21:00")).toBeVisible();
+  await page.getByRole("button", { name: "Mostrar horarios de atención" }).click();
+  await expect(lanes("12:00")).not.toBeVisible();
+
+  const day = DateTime.now().setZone("America/Merida").plus({ days: 2 }).toISODate()!;
+  await page.getByLabel("Ir a fecha").fill(day);
+  await page.getByLabel("Vista de calendario").selectOption("timeGridDay");
+  await page.getByRole("button", { name: "Bloquear horario", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Detalle y operación de agenda" });
+  await expect(panel.getByLabel("Recurso odontologia")).toBeChecked();
+  await panel.getByLabel("Inicio", { exact: true }).fill(day + "T16:00");
+  await panel.getByLabel("Fin", { exact: true }).fill(day + "T17:00");
+  await panel.getByLabel("Actividad o motivo").fill("Capacitación del equipo");
+  await panel.getByRole("button", { name: "Guardar bloqueo" }).click();
+  await expect(page.getByText("Horario bloqueado.", { exact: true })).toBeVisible();
+  const closure = page.getByRole("button", { name: "Capacitación del equipo, Recurso odontologia" });
+  await closure.hover();
+  await expect(page.locator(".cal-event-preview")).toContainText("Bloqueado · Recurso odontologia");
+  await closure.click();
+  await panel.getByRole("button", { name: "Retirar bloqueo" }).click();
+  await expect(page.getByText("Bloqueo retirado.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Capacitación del equipo/ })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Ver día completo" }).click();
+  await lanes("21:00").scrollIntoViewIfNeeded();
+  const row = (await lanes("21:00").boundingBox())!;
+  await page.mouse.click(row.x + row.width / 2, row.y + row.height / 2);
+  await expect(panel.getByLabel("Inicio", { exact: true })).toHaveValue(day + "T21:00");
+  await panel.getByLabel("Actividad o motivo").fill("Reunión de equipo");
+  await panel.getByRole("button", { name: "Guardar bloqueo" }).click();
+  const meeting = page.getByRole("button", { name: "Reunión de equipo, Recurso odontologia" });
+  await expect(meeting).toBeVisible();
+  await page.getByRole("button", { name: "Mostrar horarios de atención" }).click();
+  await expect(meeting).toHaveCount(0);
+  await page.getByRole("button", { name: "Ver día completo" }).click();
+  await expect(meeting).toBeVisible();
+});
+
+test("calendario asistido: la sala sugiere y agenda confirma en una acción", async ({ page, browser }) => {
+  test.skip(process.env.E2E_REQUEST_BOOKING !== "1", "Requiere sesiones sintéticas");
+  const login = async (target: typeof page, username: string) => {
+    await target.goto("/personal");
+    await target.getByLabel("Usuario", { exact: true }).fill(username);
+    await target.getByLabel("Contraseña", { exact: true }).fill(process.env.E2E_PASSWORD!);
+    await target.getByRole("button", { name: "Ingresar", exact: true }).click();
+  };
+  await login(page, "e2e_room_therapist");
+  await page.getByRole("link", { name: "Citas desde sala" }).click();
+  await page.getByRole("button", { name: /SALA EVA/ }).click();
+  const slot = DateTime.now().setZone("America/Merida").plus({ days: 6 }).set({ hour: 9, minute: 0 })
+    .toFormat("yyyy-MM-dd'T'HH:mm");
+  await page.getByLabel("Fecha y hora en la sede").fill(slot);
+  await expect(page.getByLabel("Duración en minutos")).toHaveValue("60");
+  await page.getByLabel("La persona aceptó este horario en sala").check();
+  await page.getByRole("button", { name: "Enviar a agenda" }).click();
+  await expect(page.getByRole("status")).toContainText("Pendiente de confirmación");
+
+  const context = await browser.newContext();
+  try {
+    const desk = await context.newPage();
+    await login(desk, "e2e_agenda_salud");
+    await desk.getByRole("link", { name: "Atención y agenda", exact: true }).click();
+    await desk.getByRole("button", { name: /SALA EVA.*Siguiente cita/ }).click();
+    const panel = desk.getByRole("dialog", { name: "Siguiente cita" });
+    await expect(panel.getByLabel("Inicio", { exact: true })).toHaveValue(slot);
+    await expect(panel.getByText("La persona aceptó este horario en sala.")).toBeVisible();
+    await expect(panel.getByLabel("Canal de aceptación")).toHaveCount(0);
+    await panel.getByRole("button", { name: "Confirmar cita" }).click();
+    await expect(desk.getByText("Cita confirmada.", { exact: true })).toBeVisible();
+    await expect(desk.getByRole("button", { name: /SALA EVA.*Siguiente cita/ })).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("calendario asistido: confirmar desde la solicitud presencial y telefónica", async ({ page }) => {
   test.skip(process.env.E2E_REQUEST_BOOKING !== "1", "Requiere solicitudes sintéticas");
   await page.goto("/personal");
@@ -8,17 +103,28 @@ test("calendario asistido: confirmar desde la solicitud presencial y telefónica
   await page.getByLabel("Contraseña", { exact: true }).fill(process.env.E2E_PASSWORD!);
   await page.getByRole("button", { name: "Ingresar", exact: true }).click();
 
-  const panel = page.getByRole("complementary", { name: "Detalle y operación de agenda" });
   const date = DateTime.now().setZone("America/Merida").plus({ days: 3 }).set({ hour: 13, minute: 0 });
   for (const [channel, name] of [["in_person", "ENSAYO ELENA"], ["phone", "ENSAYO LUCÍA"]]) {
-    await page.getByRole("link", { name: "Revisar solicitud", exact: true }).first().click();
     const card = page.locator(".portal-request");
-    await expect(card.getByText(name, { exact: false })).toBeVisible();
-    const request = new URL(page.url()).searchParams.get("request");
-    if (channel === "in_person") await page.clock.setFixedTime(new Date("2026-11-30T05:40:00Z"));
-    await card.getByRole("link", { name: "Agendar y confirmar cita" }).click();
-    await expect(page).toHaveURL(`/calendario?solicitud=${request}`);
-    await expect(panel.getByRole("heading", { name: "Agendar y confirmar cita" })).toBeVisible();
+    const inPerson = channel === "in_person";
+    const panel = page.getByRole("dialog", { name: inPerson ? "Agendar y confirmar cita" : "Agendar solicitud" });
+    if (inPerson) {
+      await page.getByRole("link", { name: "Revisar solicitud", exact: true }).first().click();
+      await expect(card.getByText(name, { exact: false })).toBeVisible();
+      await page.clock.setFixedTime(new Date("2026-11-30T05:40:00Z"));
+      await card.getByRole("link", { name: "Agendar y confirmar cita" }).click();
+    } else {
+      await page.getByRole("link", { name: "Atención y agenda", exact: true }).click();
+      const pending = page.getByRole("button", { name: /ENSAYO LUCÍA/ });
+      await pending.click();
+      await expect(panel.getByText(name, { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+      await expect(pending).toBeFocused();
+      await pending.click();
+    }
+    await expect(page).toHaveURL(/calendario\?solicitud=/);
+    const request = new URL(page.url()).searchParams.get("solicitud");
     await expect(panel.getByText(name, { exact: true })).toBeVisible();
     const site = panel.getByRole("combobox", { name: "Sede", exact: true });
     await expect(site.locator("option:checked")).toHaveText("Sede del ensayo de portal");
@@ -33,7 +139,7 @@ test("calendario asistido: confirmar desde la solicitud presencial y telefónica
       await resource.uncheck();
       await duration.fill("45");
       await expect(resource).not.toBeChecked();
-      await expect(panel.getByRole("button", { name: "Revisar disponibilidad y fechas" })).toBeDisabled();
+      await expect(panel.getByRole("button", { name: "Confirmar cita" })).toBeDisabled();
       await site.selectOption({ label: "Sede Pacífico de ensayo" });
       await expect(start).toHaveValue("2026-11-29T22:00");
       const pacificResources = panel.getByRole("checkbox", { name: /Consultorio Pacífico/ });
@@ -48,29 +154,27 @@ test("calendario asistido: confirmar desde la solicitud presencial y telefónica
       await page.clock.setFixedTime(new Date());
     }
 
+    const confirm = panel.getByRole("button", { name: "Confirmar cita" });
+    await panel.getByRole("combobox", { name: "Canal de aceptación" }).selectOption(channel);
+    if (!inPerson) {
+      await expect(panel.getByText("15/01/2020 · 16:30", { exact: true })).toBeVisible();
+      await expect(panel.getByText("Después de las 16:00", { exact: true })).toBeVisible();
+      await expect(start).toHaveValue("2020-01-15T16:30");
+      await confirm.click();
+      await expect(panel.getByRole("alert")).toContainText("El horario debe ser futuro");
+      await expect(panel.getByRole("button", { name: "Enviar propuesta" })).toBeVisible();
+    }
     await start.fill(date.toFormat("yyyy-MM-dd'T'HH:mm"));
     await duration.fill("45");
-    const acceptance = panel.getByLabel("La persona aceptó estos horarios; confirmar al guardar");
-    const review = panel.getByRole("button", { name: "Revisar disponibilidad y fechas" });
-    await expect(acceptance).toHaveCount(0);
-    await review.click();
-    await expect(panel.getByRole("heading", { name: "Fechas para revisar" })).toBeVisible();
-    const confirm = panel.getByRole("button", { name: "Confirmar las fechas revisadas" });
-    if (channel === "phone") {
-      await expect(panel.getByText(/Un recurso ya está reservado/)).toBeVisible();
-      await expect(confirm).toHaveCount(0);
+    if (inPerson) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.clock.setFixedTime(new Date(Date.now() + 60 * 60 * 1000));
+      expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    } else {
+      await confirm.click();
+      await expect(panel.getByRole("alert")).toContainText("Un recurso ya está reservado");
       await start.fill(date.plus({ hours: 1 }).toFormat("yyyy-MM-dd'T'HH:mm"));
-      await review.click();
     }
-    const contactChannel = panel.getByRole("combobox", { name: "Canal", exact: true });
-    await expect(contactChannel).toHaveValue("");
-    await contactChannel.selectOption(channel);
-    await panel.getByLabel("Persona contactada", { exact: true }).fill(name);
-    await panel.getByLabel("Observación de la gestión").fill("Aceptó el horario acordado.");
-    await expect(acceptance).not.toBeChecked();
-    await confirm.click();
-    await expect(acceptance).toBeFocused();
-    await acceptance.check();
     const booking = page.waitForResponse((response) =>
       response.url().endsWith("/api/v1/staff/calendar/bookings/") && response.status() === 201,
     );
@@ -78,13 +182,19 @@ test("calendario asistido: confirmar desde la solicitud presencial y telefónica
     const { results: [entry] } = await (await booking).json();
     expect(entry).toMatchObject({ status: "confirmed", origin: channel, acceptance: { channel, contact_person: name } });
     await expect(page.getByText("Cita confirmada.", { exact: true })).toBeVisible();
-    await expect(panel.getByRole("heading", { name })).toBeVisible();
-    await expect(panel.getByText("Confirmada", { exact: true })).toBeVisible();
-    await panel.getByRole("link", { name: "Ver solicitud", exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    const detail = page.getByRole("complementary", { name: "Detalle y operación de agenda" });
+    await expect(detail.getByRole("heading", { name })).toBeVisible();
+    await expect(detail.getByText("Confirmada", { exact: true })).toBeVisible();
+    await detail.getByRole("link", { name: "Ver solicitud", exact: true }).click();
     await expect(page).toHaveURL(`/solicitudes-servicio?request=${request}`);
     await expect(card.getByText("Sesiones agendadas", { exact: true })).toBeVisible();
     await expect(card.getByRole("link", { name: "Agendar y confirmar cita" })).toHaveCount(0);
     await page.getByRole("link", { name: "Mis pendientes", exact: true }).click();
+    if (channel === "in_person") {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.clock.setFixedTime(new Date());
+    }
   }
   await expect(page.getByRole("button", { name: "Por atender (0)", exact: true })).toBeVisible();
 });
@@ -137,6 +247,7 @@ test("calendario asistido: persona sin cuenta, serie y gestión por teléfono", 
     .getByLabel("Inicio", { exact: true })
     .fill(date.toFormat("yyyy-MM-dd'T'HH:mm"));
   await panel.getByLabel("Duración en minutos").fill("45");
+  await panel.getByText("Más opciones", { exact: true }).click();
   await panel.getByLabel("Agendar varias sesiones").check();
   await panel
     .getByLabel(
@@ -153,48 +264,49 @@ test("calendario asistido: persona sin cuenta, serie y gestión por teléfono", 
     )
     .check();
   await panel.getByLabel("Número máximo de sesiones").fill("2");
-  await panel
-    .getByLabel("La persona aceptó estos horarios; confirmar al guardar")
-    .check();
-  await panel
-    .getByLabel("Persona contactada", { exact: true })
-    .fill("MARÍA PÉREZ");
-  await panel
-    .getByLabel("Observación de la gestión")
-    .fill("Acepta ambas fechas por teléfono.");
-  await panel
-    .getByRole("button", { name: "Revisar disponibilidad y fechas" })
-    .click();
-  await expect(
-    panel.getByRole("heading", { name: "Fechas para revisar" }),
-  ).toBeVisible();
-  await panel
-    .getByRole("button", { name: "Confirmar las fechas revisadas" })
-    .click();
-  await expect(page.getByRole("status")).toContainText("Cambio guardado");
+  await panel.getByRole("combobox", { name: "Canal de aceptación" }).selectOption("phone");
+  await panel.getByRole("button", { name: "Revisar fechas de la serie" }).click();
+  await expect(panel.getByRole("heading", { name: "Fechas para revisar" })).toBeVisible();
+  await panel.getByRole("button", { name: "Confirmar cita" }).click();
+  await expect(page.getByText("Cita confirmada.", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Cerrar panel ×" }).click();
+  await page.getByLabel("Ir a fecha").fill(date.toISODate()!);
+  const appointment = page.getByRole("button", { name: "PÉREZ ENSAYO MARÍA, Confirmada" }).first();
+  await expect(appointment.locator("strong")).toHaveCSS("color", "rgb(18, 58, 82)");
+  const originalSize = await appointment.evaluate((event) => [event.clientWidth, event.clientHeight]);
+  await appointment.hover();
+  const enlarged = page.locator(".cal-event-preview");
+  await expect(enlarged).toBeVisible();
+  await expect(enlarged.locator("strong")).toHaveText("PÉREZ ENSAYO MARÍA");
+  await expect(enlarged.locator("strong")).toHaveCSS("font-size", "18px");
+  await expect(enlarged).toContainText("10:00 – 10:45");
+  expect(await appointment.evaluate((event) => [event.clientWidth, event.clientHeight])).toEqual(originalSize);
+  const bounds = (await enlarged.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.y).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+  await enlarged.hover();
+  await expect(enlarged).toBeVisible();
+  await page.mouse.move(4, 4);
+  await expect(enlarged).toHaveCount(0);
+  await appointment.focus();
+  await expect(enlarged).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(enlarged).toHaveCount(0);
+  await expect(appointment).toBeFocused();
+
   await page.getByLabel("Vista de calendario").selectOption("dayGridMonth");
   await page.getByLabel("Ir a fecha").fill(date.toISODate()!);
   await page.getByText("PÉREZ ENSAYO MARÍA", { exact: false }).first().click();
   await expect(
     panel.getByRole("heading", { name: "PÉREZ ENSAYO MARÍA" }),
   ).toBeVisible();
-  await panel
-    .getByRole("combobox", { name: "Gestión", exact: true })
-    .selectOption("reschedule");
-  await panel
-    .getByLabel("Nuevo inicio")
-    .fill(date.plus({ hours: 2 }).toFormat("yyyy-MM-dd'T'HH:mm"));
-  await panel
-    .getByLabel("Nuevo fin")
-    .fill(date.plus({ hours: 2, minutes: 45 }).toFormat("yyyy-MM-dd'T'HH:mm"));
-  await panel
-    .getByLabel("Persona contactada", { exact: true })
-    .fill("MARÍA PÉREZ");
-  await panel
-    .getByLabel("Observación de la gestión")
-    .fill("Se ofrece alternativa; pendiente de aceptar.");
-  await panel.getByLabel("Motivo y observaciones").fill("Pide otra hora");
-  page.once("dialog", (d) => d.accept());
+  await panel.getByRole("button", { name: "Cambiar horario", exact: true }).click();
+  await panel.getByLabel("Nuevo inicio").fill(date.plus({ hours: 2 }).toFormat("yyyy-MM-dd'T'HH:mm"));
+  await expect(panel.getByLabel("Duración del nuevo horario (minutos)")).toHaveValue("45");
+  await panel.getByRole("combobox", { name: "Motivo", exact: true }).selectOption("Solicitud de la persona");
   await panel
     .getByRole("button", { name: "Guardar gestión", exact: true })
     .click();

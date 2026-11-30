@@ -116,7 +116,7 @@ def item(row,staff=False,user=None,summary=False):
         'schedule_finished':bool(row.status=='confirmed' and latest and latest.ends<=now),
         'id':str(row.public_id),'service':row.service_slug,'service_id':row.service_id,'service_name':row.service.name if row.service else row.service_slug,
         'site_preference':row.site_preference,'preferred_site':row.preferred_site_id,'preferred_site_name':row.preferred_site.name if row.preferred_site_id else {'cholul':'Cholul','casita':'Casita'}.get(row.site_preference,'Cualquiera'),'preferred_day':row.preferred_day,
-        'status':row.status,'reason':row.reason,'availability':row.availability,'etag':row.etag,'created_at':row.created_at,
+        'preferred_time':row.preferred_time,'status':row.status,'reason':row.reason,'availability':row.availability,'etag':row.etag,'created_at':row.created_at,
         'confirmed_start':row.confirmed_start,'confirmed_site':row.confirmed_site,'first_response_at':row.first_response_at,
         'proposals':[proposal_item(p,staff) for p in (proposals[-1:] if summary else proposals)],
         'events':[{'sender':'Tú' if e.actor_id==row.patient.user_id else ('Equipo del servicio' if e.actor_id else 'Sistema'),'action':e.action,'channel':e.channel,'message':e.message,'created_at':e.created_at,
@@ -133,12 +133,14 @@ class AgendaRequestInput(StrictSerializer):
     preferred_site=serializers.IntegerField(min_value=1,required=False,allow_null=True)
     site_preference=serializers.CharField(max_length=20,default='indistinta')
     preferred_day=serializers.DateField(required=False,allow_null=True)
+    preferred_time=serializers.TimeField(required=False,allow_null=True)
     reason=serializers.CharField(max_length=500,required=False,allow_blank=True,default='')
     availability=serializers.CharField(max_length=500,required=False,allow_blank=True,default='')
     client_key=serializers.UUIDField()
     def validate(self,v):
         if ('service_id' in v)==('service' in v):raise ValidationError('Seleccione un servicio concreto.')
         if v.get('preferred_day') and v['preferred_day']<timezone.localdate():raise ValidationError('Seleccione una fecha futura.')
+        if v.get('preferred_time') and not v.get('preferred_day'):raise ValidationError('Indique el día del horario preferido.')
         return v
 
 class AgendaActionInput(StrictSerializer):
@@ -181,7 +183,7 @@ class PatientRequests(APIView):
             matches=Service.objects.filter(Q(public_slug=v['service'])|Q(institutional_information__area=v['service']),archived_at__isnull=True).distinct()
             if matches.count()!=1:raise ValidationError('Categoría sin correspondencia única; seleccione el servicio real.')
             service=matches.get()
-        values={'service_id':service.pk,'preferred_site_id':v.get('preferred_site'),'site_preference':v['site_preference'],'preferred_day':v.get('preferred_day'),'reason':v['reason'],'availability':v['availability']}
+        values={'service_id':service.pk,'preferred_site_id':v.get('preferred_site'),'site_preference':v['site_preference'],'preferred_day':v.get('preferred_day'),'preferred_time':v.get('preferred_time'),'reason':v['reason'],'availability':v['availability']}
         old=AppointmentRequest.objects.filter(patient=profile,client_key=v['client_key']).first()
         if old:
             if any(getattr(old,k)!=value for k,value in values.items()):raise ValidationError('Clave usada para otra solicitud.')
@@ -299,9 +301,14 @@ def perform(request,initial,staff,payload=None):
                 if staff:raise ValidationError('El usuario tiene una cita incompatible con este horario. Solicite otra opción.')
                 raise ValidationError({'detail':'Ya tienes una cita confirmada que se cruza con este horario. Solicita otra opción.','conflicting_request':str(overlap.request.public_id)})
             if action=='accept_phone':
-                if v.get('contact_result')!='accepted' or not v.get('contact_person') or not v.get('contact_at') or not v.get('acceptance_note'):raise ValidationError('Registre aceptación expresa, fecha, persona contactada y observación.')
-                if not p.created_at.replace(microsecond=0)<=v['contact_at']<=now:raise ValidationError('La llamada debe corresponder a esta propuesta y no estar en el futuro.')
-                p.contact_at=v['contact_at'];p.contact_person=v['contact_person'];p.acceptance_note=v['acceptance_note']
+                if v.get('contact_result') != 'accepted' or not v.get('contact_person'):
+                    raise ValidationError('Indique quién aceptó la cita y confirme su aceptación.')
+                contact_at = v.get('contact_at', now)
+                if not p.created_at.replace(microsecond=0) <= contact_at <= now:
+                    raise ValidationError('La hora de la llamada debe estar entre la creación de la propuesta y el momento actual.')
+                p.contact_at = contact_at
+                p.contact_person = v['contact_person']
+                p.acceptance_note = v.get('acceptance_note', '')
             elif staff:raise ValidationError('Use aceptación telefónica; la aceptación desde cuenta corresponde al usuario.')
             p.status='accepted';p.accepted_by=request.user;p.accepted_at=now;p.acceptance_channel='phone' if staff else 'account';p.save()
             row.status='confirmed';row.confirmed_start=p.starts;row.confirmed_site=p.site.name[:20]
